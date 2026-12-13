@@ -173,6 +173,9 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
   }
   const fiches = ids.map((id) => entites[id]).filter((e) => e && !('missing' in e)).map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
   const q = (f) => f.source.url.split('/').pop();
+  // Les œuvres qui ont leur page Wikipédia (les plus étudiées) passent devant les homonymes et les copies.
+  const notoriete = (f) => (f.pages.fr || f.pages.en ? 1 : 0);
+  fiches.sort((a, b) => notoriete(b) - notoriete(a));
 
   // Image libre d'abord (celle que Wikidata désigne) ; à défaut, la vignette de la page Wikipédia de l'œuvre.
   const libres = await vignettes(WIKIDATA, fiches.filter((f) => f.fichier).map(q), ctx).catch(() => ({}));

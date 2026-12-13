@@ -728,7 +728,8 @@ function chercherSurInternet() {
     try {
       const r = await chercherSurLeWeb(demande, { signal: controleur.signal });
       if (controleur.signal.aborted) return;
-      web = { etat: 'direct', pour: demande, resultats: r.resultats, suggestion: r.suggestion, enCours: false };
+      // Si la saisie a continué entre-temps, une autre recherche attend déjà : on garde l'état « en cours ».
+      web = { etat: 'direct', pour: demande, resultats: r.resultats, suggestion: r.suggestion, enCours: recherche.trim() !== demande && recherche.trim().length >= 3 };
     } catch {
       if (controleur.signal.aborted && !tropLong) return; // remplacée par une recherche plus récente
       web = { etat: 'coupe', pour: '', resultats: [], suggestion: null, enCours: false };

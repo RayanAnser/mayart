@@ -160,3 +160,19 @@ test('une saisie partielle trouve l\'œuvre grâce aux variantes, les correspond
   const r = await chercherSurLeWeb('autoportrait splas', { appel });
   assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q3630743']);
 });
+
+test('à pertinence égale, une œuvre qui a sa page Wikipédia passe devant', async () => {
+  const { appel } = fauxReseau({ recherches: { 'splash autoportrait': ['Q3630743', 'Q673984'] } });
+  const sansPage = { ...REMBRANDT, sitelinks: {} };
+  const appelModifie = async (adresse) => {
+    const reponse = await appel(adresse);
+    const u = new URL(adresse);
+    if (u.searchParams.get('action') === 'wbgetentities' && u.searchParams.get('props') !== 'labels') {
+      const corps = await reponse.json(); corps.entities.Q3630743 = sansPage;
+      return { ok: true, json: async () => corps };
+    }
+    return reponse;
+  };
+  const r = await chercherSurLeWeb('splash autoportrait', { appel: appelModifie });
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q3630743']);
+});
