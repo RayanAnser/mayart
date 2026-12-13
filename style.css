@@ -236,8 +236,7 @@ a { color: inherit; }
 .tags-fiche { flex: 1; min-width: 0; max-height: 1.75rem; overflow: hidden; }
 .tags-fiche .tag { display: block; max-width: 100%; min-height: 0; line-height: 1.625rem; overflow: hidden; text-overflow: ellipsis; }
 .tag-aucun { background: transparent; border-style: dashed; color: var(--texte2); }
-.origine { min-width: 0; margin-top: .375rem; font-size: .75rem; line-height: 1.3; color: var(--texte2); }
-.origine a, .source a { color: var(--texte); text-underline-offset: 3px; }
+.feuille-origine a { color: var(--texte); text-underline-offset: 3px; }
 .tags { display: flex; flex-wrap: wrap; gap: .375rem; }
 .tag {
   display: inline-flex; align-items: center; gap: .375rem; flex: none; min-height: 1.625rem; padding: 0 .5625rem;
@@ -249,11 +248,9 @@ a { color: inherit; }
 .tag-plus::after, .doute::after { content: ''; position: absolute; inset: -.5rem -.375rem; }
 .doute::after { inset: -.75rem -.25rem; }
 .fiche-gros .doute::after { inset: -.875rem -.375rem; }
-.source { margin-top: .375rem; font-size: .75rem; line-height: 1.35; color: var(--texte2); }
 .sans-image { margin-top: var(--e4); padding: var(--e4); border: 1px dashed var(--contour); border-radius: var(--r2); display: grid; gap: var(--e1); font-size: .9375rem; color: var(--texte2); }
 
 /* Carte peu haute : on retire d'abord ce qui n'est pas à apprendre, puis on resserre. */
-@container fiche (max-height: 32rem) { .source { display: none; } }
 @container fiche (min-height: 36rem) { .tags-fiche { max-height: 3.875rem; } }
 @container fiche (max-height: 25rem) { .titre-alt { display: none; } .fiche-rang { padding-block: .3125rem; } .fiche-gros { padding-block: .3125rem .375rem; } }
 /* Carte plus large que haute (tablette couchée, ordinateur) : l'image à gauche, la fiche à droite. */
@@ -266,7 +263,7 @@ a { color: inherit; }
 }
 @container fiche (min-aspect-ratio: 5/4) and (max-height: 20rem) {
   .fiche-corps { padding: var(--e3) var(--e4); gap: var(--e4); }
-  .source, .titre-alt { display: none; }
+  .titre-alt { display: none; }
   .artiste { font-size: 1.25rem; }
   .fiche-gros dd { font-size: 1.0625rem; }
   .fiche-rang { padding-block: .1875rem; }
