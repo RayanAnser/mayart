@@ -376,7 +376,7 @@ body:has(.fin) .toast { bottom: calc(5.75rem + var(--bas)); }
   width: 100%; min-height: 5.25rem; padding: .875rem 1.125rem; text-align: left;
   border: 1px solid transparent; border-radius: var(--r3);
 }
-.mode b { font: 600 1.375rem/1.15 var(--courant); letter-spacing: -.01em; }
+.mode b { font: 800 1.0625rem/1.2 var(--titre); }
 .mode small { grid-column: 2; grid-row: 1; font-size: .8125rem; color: var(--texte2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mode span { grid-column: 1 / -1; font-size: .875rem; line-height: 1.35; color: var(--texte2); }
 .mode:disabled, .resultat:disabled { opacity: .6; cursor: default; }
