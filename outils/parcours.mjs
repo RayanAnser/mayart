@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const require = createRequire('/opt/node22/lib/node_modules/');
 const { chromium } = require('playwright');
-const URL = 'http://localhost:8765/';
+const URL = process.env.MAYART_URL || "http://localhost:8765/";
 const CLE = 'mayart-proto-v1';
 mkdirSync('/tmp/shots', { recursive: true });
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });

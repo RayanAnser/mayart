@@ -10,7 +10,12 @@ Cartes de révision d'histoire de l'art, pensées pour le téléphone : une œuv
 npm install
 npm test
 npm run build
-python3 -m http.server 8765 -d public
+npm start          # sert public/ sur le port PORT (3000 par défaut)
 ```
+
+## Mise en ligne
+
+- GitHub Pages : la branche `gh-pages` contient `public/` construit.
+- Railway (ou tout hébergeur Node) : déployer ce dépôt tel quel. L'hébergeur lance `npm install`, `npm run build`, puis `npm start` ; `server.mjs` lit le port dans `PORT`.
 
 Les images fournies avec l'app reproduisent des œuvres du domaine public (Wikimedia Commons). Les fiches viennent de Wikidata et restent à confronter aux musées, sauf mention contraire.

@@ -1,9 +1,9 @@
 {
-  "name": "mayart-app",
+  "name": "mayart",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Cartes de révision d'histoire de l'art",
   "scripts": {
+    "start": "node server.mjs",
     "test": "node --test test/*.test.js",
     "build": "esbuild src/app.js --bundle --format=iife --target=es2020 --minify --outfile=public/app.js && node outils/coquille.mjs"
   },
@@ -14,5 +14,8 @@
     "esbuild": "^0.28.2",
     "ts-fsrs": "^5.4.2"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
 }
