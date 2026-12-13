@@ -508,7 +508,3 @@ label > .doute-note { margin-top: 0; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ---------- Installation ---------- */
-.installer { margin-top: var(--e3); padding: var(--e3) var(--e4); background: var(--carte); border-radius: var(--r3); font-size: .9375rem; }
-.installer .principal { margin-top: 0; }
-.installer .secondaire { margin-top: var(--e1); min-height: 2.75rem; }
