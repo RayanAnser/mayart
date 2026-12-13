@@ -87,8 +87,27 @@ export function ficheDepuisEntite(entite, libelles = {}) {
   };
 }
 
+// ---------- Saisie partielle et fautes de frappe ----------
+// Le moteur de Wikidata ne trouve que des mots entiers et exacts. On lui envoie donc aussi deux variantes de la
+// demande : « liberté gui » devient « liberté~ gui* » (mots proches, dernier mot en cours de frappe), puis
+// « liberté~ gui~ » (tous les mots à une ou deux lettres près). Les petits mots de liaison sont retirés.
+const MOTS_VIDES = new Set(['le', 'la', 'les', 'l', 'un', 'une', 'de', 'du', 'des', 'd', 'the', 'a', 'of', 'et', 'en', 'au', 'aux']);
+export function variantes(demande) {
+  const tous = demande.toLowerCase().replace(/[’']/g, ' ').replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(Boolean);
+  const utiles = tous.filter((m) => !MOTS_VIDES.has(m));
+  const mots = utiles.length ? utiles : tous;
+  if (!mots.length) return [];
+  const proche = (m) => (m.length >= 4 && !/\d/.test(m) ? `${m}~` : m);
+  const dernier = mots[mots.length - 1];
+  const debut = mots.slice(0, -1).map(proche);
+  const enCours = [...debut, dernier.length >= 2 ? `${dernier}*` : dernier].join(' ');
+  const aPeuPres = [...debut, proche(dernier)].join(' ');
+  return [...new Set([mots.join(' '), enCours, aPeuPres])];
+}
+
 // ---------- Réseau ----------
 const NETTEMENT_PLUS = 5;
+const MAXIMUM = 15;
 const WIKIDATA = 'https://www.wikidata.org/w/api.php';
 const wikipedia = (langue) => `https://${langue}.wikipedia.org/w/api.php`;
 // `ctx` = { signal, appel } : `appel` vaut fetch, ou un faux réseau dans les tests.
@@ -129,13 +148,20 @@ async function vignettes(base, titres, ctx) {
 export async function chercherSurLeWeb(requete, { signal, appel = (adresse, options) => fetch(adresse, options) } = {}) {
   const ctx = { signal, appel };
   const demande = requete.trim();
-  const [tels, propose] = await Promise.all([trouver(demande, ctx), correction(demande, ctx).catch(() => null)]);
-  let { ids } = tels;
+  const [exacte, ...souples] = variantes(demande);
+  if (!exacte) return { resultats: [], suggestion: null };
+  const [tels, propose, ...approches] = await Promise.all([
+    trouver(exacte, ctx), correction(demande, ctx).catch(() => null),
+    ...souples.map((v) => trouver(v, ctx).catch(() => ({ ids: [], total: 0 }))),
+  ]);
+  // D'abord ce qui correspond mot pour mot, puis la saisie en cours, puis les mots approchants.
+  let ids = [tels, ...approches].flatMap((r) => r.ids);
   let suggestion = null;
   if (propose) {
-    const corriges = await trouver(propose, ctx);
-    if (corriges.total > tels.total * NETTEMENT_PLUS) { suggestion = propose; ids = distincts([...corriges.ids, ...ids]).slice(0, 12); }
+    const corriges = await trouver(propose, ctx).catch(() => ({ ids: [], total: 0 }));
+    if (corriges.total > tels.total * NETTEMENT_PLUS) { suggestion = propose; ids = [...corriges.ids, ...ids]; }
   }
+  ids = distincts(ids).slice(0, MAXIMUM);
   if (!ids.length) return { resultats: [], suggestion };
 
   const { entities: entites = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims|sitelinks', languages: 'fr|en', sitefilter: 'frwiki|enwiki' }, ctx);

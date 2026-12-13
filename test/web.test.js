@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, FILTRE_OEUVRES } from '../src/web.js';
+import { ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES } from '../src/web.js';
 
 // Entités au format de l'API Wikidata (wbgetentities), réduites aux champs lus.
 const valeur = (v, rank = 'normal') => ({ rank, mainsnak: { snaktype: 'value', datavalue: { value: v } } });
@@ -143,4 +143,20 @@ test('une correction qui n\'apporte pas nettement plus d\'œuvres est ignorée',
 
 test('un réseau coupé fait échouer la recherche, pour que l\'app se replie sur ses fiches enregistrées', async () => {
   await assert.rejects(chercherSurLeWeb('rembrandt', { appel: async () => { throw new TypeError('Failed to fetch'); } }));
+});
+
+test('une saisie partielle ou fautive est envoyée sous trois formes : telle quelle, en cours de frappe, à peu près', () => {
+  assert.deepEqual(variantes('la liberté gui'), ['liberté gui', 'liberté~ gui*', 'liberté~ gui']);
+  assert.deepEqual(variantes('hokney splash'), ['hokney splash', 'hokney~ splash*', 'hokney~ splash~']);
+  assert.deepEqual(variantes("L'Atelier du peintre"), ['atelier peintre', 'atelier~ peintre*', 'atelier~ peintre~']);
+  assert.deepEqual(variantes('jocond'), ['jocond', 'jocond*', 'jocond~']);
+  assert.deepEqual(variantes('eyck 1433'), ['eyck 1433', 'eyck~ 1433*', 'eyck~ 1433']);
+  assert.deepEqual(variantes('la'), ['la', 'la*']);
+  assert.deepEqual(variantes('  *~" '), []);
+});
+
+test('une saisie partielle trouve l\'œuvre grâce aux variantes, les correspondances exactes restant devant', async () => {
+  const { appel } = fauxReseau({ recherches: { 'autoportrait splas': [], 'autoportrait~ splas*': ['Q673984'], 'autoportrait~ splas~': ['Q3630743', 'Q673984'] } });
+  const r = await chercherSurLeWeb('autoportrait splas', { appel });
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q3630743']);
 });
