@@ -239,13 +239,18 @@ function listeTagsFiche(c) {
   return ordonnes.map((t) => `<li class="tag">${ech(t)}</li>`).join('') || '<li class="tag tag-aucun">Aucun tag</li>';
 }
 
-// La fiche : ce qu'il faut savoir par cœur d'abord et en grand (artiste, titre, date, dimensions), le reste en dessous.
-function texteFiche(c, { statut = '', focus = false } = {}) {
-  const doute = (champ) => (c.doutes && c.doutes[champ]
-    ? ` <button type="button" class="doute" data-doute="${champ}" aria-label="À vérifier : ${ech(c.doutes[champ])}">${ICONES.doute}<span>à vérifier</span></button>` : '');
-  const origine = c.source
+// D'où vient la fiche : affiché dans la feuille « Tags », pour garder la carte libre.
+function origineDe(c) {
+  const source = c.source
     ? `Source : <a href="${ech(c.source.url)}" target="_blank" rel="noopener">${ech(c.source.nom)}</a>, ${c.source.verifiee ? 'vérifiée auprès du musée' : 'à confronter au musée'}`
     : 'Fiche saisie à la main';
+  return `${source}.${c.imageSousDroits || imageDe(c)?.sousDroits ? ' Image sous droits, pour ton usage personnel.' : ''} ${ech(QUESTIONS[c.question] || '')}.`;
+}
+
+// La fiche : ce qu'il faut savoir par cœur d'abord et en grand (artiste, titre, date, dimensions), le reste en dessous.
+function texteFiche(c, { focus = false } = {}) {
+  const doute = (champ) => (c.doutes && c.doutes[champ]
+    ? ` <button type="button" class="doute" data-doute="${champ}" aria-label="À vérifier : ${ech(c.doutes[champ])}">${ICONES.doute}<span>à vérifier</span></button>` : '');
   return `<div class="fiche-texte">
       <h2 class="artiste" tabindex="-1" ${focus ? 'data-focus' : ''}>${ech(c.artiste)}</h2>
       <p class="titre">${ech(c.titre)}</p>
@@ -260,8 +265,6 @@ function texteFiche(c, { statut = '', focus = false } = {}) {
         <ul class="tags tags-fiche" aria-label="Tags">${listeTagsFiche(c)}</ul>
         <button type="button" class="tag tag-plus" data-action="tags" aria-label="Voir tous les tags de cette œuvre, en ajouter ou en retirer">${ICONES.tag}<span>Tags</span></button>
       </div>
-      <p class="origine">${origine}${c.imageSousDroits || imageDe(c)?.sousDroits ? '. Image sous droits, pour ton usage personnel' : ''}</p>
-      <p class="source">${ech(QUESTIONS[c.question] || '')}.${statut ? ` ${statut}` : ''}</p>
     </div>`;
 }
 
@@ -285,7 +288,6 @@ function vueCarte() {
 
   const recto = vue.face === 'recto';
   const tondo = c.forme === 'tondo';
-  let statut = '';
   let pied;
   if (enSeance) {
     const ap = plan.apercu(etatDe(c), new Date());
@@ -295,8 +297,6 @@ function vueCarte() {
       <div class="pied-verso"><div class="notes" role="group" aria-label="Noter cette œuvre">${bouton('revoir', 1)}${bouton('difficile', 2)}${bouton('su', 3)}${bouton('facile', 4)}</div></div>
     </footer>`;
   } else {
-    const e = etatDe(c);
-    statut = estNeuve(e) ? 'Pas encore commencée.' : `Prochaine révision ${quand(e.due)}.`;
     pied = `<footer class="pied"><div class="pied-feuilleter">
       <button type="button" class="pastille pastille-bouton" data-action="precedente" aria-label="Œuvre précédente">${ICONES.gauche}</button>
       <button type="button" class="retourner-bas" data-action="retourner">Retourner la carte</button>
@@ -319,7 +319,7 @@ function vueCarte() {
               ${tondo || !c.h ? '' : `<span class="cote cote-v" aria-hidden="true"><b>${fr(c.h)} cm</b></span>`}
               ${c.diam || c.l ? `<span class="cote cote-h" aria-hidden="true"><b>${c.diam ? `diam. ${fr(c.diam)} cm` : `${fr(c.l)} cm`}</b></span>` : ''}
             </div></figure>
-            ${texteFiche(c, { statut, focus: !recto })}
+            ${texteFiche(c, { focus: !recto })}
           </div></section>
         </div>
         <span class="tampon" aria-hidden="true"></span>
@@ -490,6 +490,7 @@ function feuilleTags() {
       </form>
       ${autres.length ? `<p class="legende">Déjà utilisés ailleurs</p>
       <ul class="tags tags-edition">${autres.map((t) => `<li><button type="button" class="tag tag-bouton tag-propose" data-ajouter-tag="${ech(t)}" aria-label="Ajouter le tag ${ech(t)}">${ICONES.plus}${ech(t)}</button></li>`).join('')}</ul>` : ''}
+      <p class="legende feuille-origine">${origineDe(c)}</p>
       <button type="button" class="secondaire" data-action="fermer-feuille">Terminé</button>
     </div>`;
   apostrophes(f);

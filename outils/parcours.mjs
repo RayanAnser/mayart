@@ -311,7 +311,7 @@ if (veut('theme')) {
     const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const fond = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c && !/rgba\(.*, 0\)|transparent/.test(c)) return c; } return 'rgb(255,255,255)'; };
     const ratio = (sel) => { const el = document.querySelector(sel); const a = lum(getComputedStyle(el).color); const b = lum(fond(el)); return `${sel} ${((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(1)}`; };
-    return ['.face-verso .artiste', '.fiche-gros dt', '.fiche-gros dd', '.fiche-gros dd.mesure', '.fiche-rang dt', '.cote', '.origine', '.note-revoir small', '.note-difficile small', '.note-su small', '.note-facile small', '.tag-plus', '.pastille'].map(ratio).join(' | ');
+    return ['.face-verso .artiste', '.fiche-gros dt', '.fiche-gros dd', '.fiche-gros dd.mesure', '.fiche-rang dt', '.cote', '.note-revoir small', '.note-difficile small', '.note-su small', '.note-facile small', '.tag-plus', '.pastille'].map(ratio).join(' | ');
   }));
   await p.context().close();
 }
@@ -370,7 +370,7 @@ if (veut('web')) {
   await p.tap('[data-resultat="wd-Q673984"]'); await p.waitForSelector('.carte'); await p.waitForTimeout(400);
   console.log('image donnée à l\'œuvre du mur :', await p.evaluate(() => `${location.hash || 'carte'} | « ${document.querySelector('.toast')?.textContent} »`), '| IndexedDB :', (await imagesGardees(p)).join(', '));
   await retourne(p); await shot(p, 'web-fiche-droits');
-  console.log('fiche :', await p.evaluate(() => `${document.querySelector('.face-verso .artiste').textContent} | ${document.querySelector('.face-verso .origine').textContent} | tags : ${[...document.querySelectorAll('.face-verso .tags-fiche .tag')].map((t) => t.textContent).join(', ')}`), '| défile de', await defile(p), 'px');
+  console.log('fiche :', await p.evaluate(() => `${document.querySelector('.face-verso .artiste').textContent} | rien sous les tags : ${!document.querySelector('.face-verso .fiche-tags ~ *')} | tags : ${[...document.querySelectorAll('.face-verso .tags-fiche .tag')].map((t) => t.textContent).join(', ')}`), '| défile de', await defile(p), 'px');
   await clic(p, '[data-action="fermer"]');
   // Œuvre sans aucune image : lien vers une recherche d'images, puis photo.
   await p.tap('.nav-plus'); await p.waitForSelector('[data-recherche]');
