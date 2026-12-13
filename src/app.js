@@ -141,7 +141,7 @@ function apostrophes(noeud) {
   const marche = document.createTreeWalker(noeud, NodeFilter.SHOW_TEXT);
   for (let t = marche.nextNode(); t; t = marche.nextNode()) if (t.nodeValue.includes("'")) t.nodeValue = t.nodeValue.replaceAll("'", '’');
 }
-function adresse(h) { try { history.replaceState(null, '', h); } catch { /* cadre sans historique : la vue change quand même */ } }
+function adresse(h) { try { history.replaceState(history.state, '', h); } catch { /* cadre sans historique : la vue change quand même */ } }
 function aller(nouvelle) {
   if (nouvelle.nom === 'ajouter' && vue.nom !== 'ajouter') reprendreLeWeb();
   vue = nouvelle;
@@ -1181,8 +1181,31 @@ function selonAdresse() {
   const nom = location.hash.replace('#', '');
   if (['revisions', 'ajouter'].includes(nom)) aller({ nom }); else aller({ nom: 'mur' });
 }
-window.addEventListener('hashchange', selonAdresse);
-Promise.race([chargerImages().catch(() => {}), pause(300)]).then(selonAdresse);
+
+// ---------- Bouton retour (Android) ----------
+// L'app garde une entrée d'historique « de garde » au-dessus de sa page. Retour la consomme : on ferme ce qui est
+// ouvert (plein écran, feuille), sinon on revient au mur, puis on remet la garde. Sur le mur, un premier retour
+// prévient ; un second dans les deux secondes quitte l'app, puisque plus rien ne le retient.
+const DELAI_QUITTER = 2000;
+let minuterieQuitter = null;
+function poserGarde() {
+  try {
+    history.replaceState({ mayart: 'base' }, '', location.href);
+    history.pushState({ mayart: 'garde' }, '', location.href);
+  } catch { /* cadre sans historique : le bouton retour garde son comportement normal */ }
+}
+window.addEventListener('popstate', (ev) => {
+  if (ev.state?.mayart !== 'base') return;
+  clearTimeout(minuterieQuitter);
+  if (document.querySelector('.plein')) { fermerPlein(); return poserGarde(); }
+  if (document.querySelector('.feuille')) { fermerFeuille(); return poserGarde(); }
+  if (vue.nom !== 'mur') { fermerToast(); aller({ nom: 'mur' }); return poserGarde(); }
+  toast('Appuie encore sur retour pour quitter Mayart', false);
+  minuterieQuitter = setTimeout(() => { if (history.state?.mayart === 'base') poserGarde(); }, DELAI_QUITTER);
+  return undefined;
+});
+window.addEventListener('hashchange', () => { if (!/^#(mur|revisions|ajouter)?$/.test(location.hash)) return; selonAdresse(); poserGarde(); });
+Promise.race([chargerImages().catch(() => {}), pause(300)]).then(() => { selonAdresse(); poserGarde(); });
 
 // Hors connexion : un service worker garde l'app et ses images sur l'appareil. Seulement sur un vrai site
 // (pas dans un fichier ouvert à la main, ni dans une page d'essai qui l'interdit).
