@@ -20,7 +20,8 @@ self.addEventListener('fetch', (ev) => {
   }
   ev.respondWith(new Promise((resoudre) => {
     const minuterie = setTimeout(() => gardee().then((r) => r && resoudre(r)), PATIENCE);
-    fetch(ev.request).then((reponse) => {
+    // « no-cache » : le navigateur redemande toujours au serveur si le fichier a changé, pour ne pas servir une vieille version.
+    fetch(ev.request.url, { cache: 'no-cache' }).then((reponse) => {
       clearTimeout(minuterie);
       if (reponse.ok) { const copie = reponse.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copie)); }
       resoudre(reponse);
