@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Mayart</title>
+<meta name="description" content="Mayart : réviser les œuvres du programme d'histoire de l'art, une carte par œuvre.">
+<meta name="claude:search" content="Mayart, application de révision par cartes d'histoire de l'art pensée pour le téléphone. On parcourt un mur d'œuvres, on touche une œuvre pour voir sa fiche (artiste, date, technique, dimensions, lieu), on note sa réponse et la répétition espacée planifie la prochaine révision. On ajoute une œuvre en la cherchant sur le web. Interface pastel, œuvre entière au recto.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F1ECF8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icones/icone-192.png">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<meta name="apple-mobile-web-app-title" content="Mayart">
+<link rel="preload" href="fonts/general-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/panchang-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="annonce" class="cache" aria-live="polite"></div>
+<noscript>Mayart a besoin de JavaScript pour fonctionner.</noscript>
+<script src="app.js"></script>
+</body>
+</html>

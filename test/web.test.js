@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, FILTRE_OEUVRES } from '../src/web.js';
+
+// Entités au format de l'API Wikidata (wbgetentities), réduites aux champs lus.
+const valeur = (v, rank = 'normal') => ({ rank, mainsnak: { snaktype: 'value', datavalue: { value: v } } });
+const objet = (id, rank) => valeur({ id }, rank);
+const date = (an, precision = 9, rank) => valeur({ time: `+${an}-00-00T00:00:00Z`, precision }, rank);
+const quantite = (n, unite = 'Q174728', rank) => valeur({ amount: `+${n}`, unit: `http://www.wikidata.org/entity/${unite}` }, rank);
+const LIBELLES = { Q5598: 'Rembrandt', Q180788: 'National Gallery', Q296955: 'peinture à l\'huile', Q12321255: 'toile', Q159907: 'David Hockney', Q430682: 'Tate', Q207849: 'peinture acrylique' };
+
+const REMBRANDT = {
+  id: 'Q3630743', labels: { fr: { value: 'Autoportrait à l\'âge de 63 ans' }, en: { value: 'Self Portrait at the Age of 63' } },
+  claims: { P170: [objet('Q5598')], P571: [date(1669)], P2048: [quantite(86)], P2049: [quantite(70.5)], P186: [objet('Q296955'), objet('Q12321255')], P195: [objet('Q180788')], P18: [valeur('Rembrandt 135.jpg')] },
+  sitelinks: { frwiki: { title: 'Autoportrait à l\'âge de 63 ans' }, enwiki: { title: 'Self-Portrait at the Age of 63' } },
+};
+
+test('une entité complète donne une fiche complète, sans doute', () => {
+  const f = ficheDepuisEntite(REMBRANDT, LIBELLES);
+  assert.equal(f.id, 'wd-Q3630743');
+  assert.equal(f.artiste, 'Rembrandt');
+  assert.equal(f.titre, 'Autoportrait à l\'âge de 63 ans');
+  assert.equal(f.date, '1669');
+  assert.equal(f.technique, 'Huile sur toile');
+  assert.deepEqual([f.h, f.l], [86, 70.5]);
+  assert.equal(f.lieu, 'National Gallery');
+  assert.equal(f.question, 'autoportrait');
+  assert.deepEqual(f.doutes, {});
+  assert.deepEqual(f.source, { nom: 'Wikidata', url: 'https://www.wikidata.org/wiki/Q3630743', verifiee: false });
+  assert.equal(f.fichier, 'Rembrandt 135.jpg');
+});
+
+test('les mesures sont converties en centimètres', () => {
+  const f = ficheDepuisEntite({ ...REMBRANDT, claims: { ...REMBRANDT.claims, P2048: [quantite(2.439, 'Q11573')], P2049: [quantite(96, 'Q218593')] } }, LIBELLES);
+  assert.deepEqual([f.h, f.l], [243.9, 243.8]);
+});
+
+test('une date floue, plusieurs dates ou plusieurs mesures sont signalées', () => {
+  const decennie = ficheDepuisEntite({ ...REMBRANDT, claims: { ...REMBRANDT.claims, P571: [date(1585, 8)] } }, LIBELLES);
+  assert.equal(decennie.date, 'années 1580');
+  assert.match(decennie.doutes.date, /année exacte/);
+  const siecle = ficheDepuisEntite({ ...REMBRANDT, claims: { ...REMBRANDT.claims, P571: [date(1600, 7)] } }, LIBELLES);
+  assert.equal(siecle.date, 'À renseigner');
+  assert.match(siecle.doutes.date, /siècle/);
+  const deux = ficheDepuisEntite({ ...REMBRANDT, claims: { ...REMBRANDT.claims, P571: [date(1665), date(1669)], P2048: [quantite(114.3), quantite(143.5)] } }, LIBELLES);
+  assert.match(deux.doutes.date, /1665, 1669/);
+  assert.match(deux.doutes.dimensions, /114.3 ou 143.5/);
+});
+
+test('une déclaration préférée l\'emporte, une obsolète est ignorée', () => {
+  const f = ficheDepuisEntite({ ...REMBRANDT, claims: { ...REMBRANDT.claims, P571: [date(1660, 9, 'deprecated'), date(1669, 9, 'preferred'), date(1668)] } }, LIBELLES);
+  assert.equal(f.date, '1669');
+  assert.equal(f.doutes.date, undefined);
+});
+
+test('une œuvre d\'après 1960 sans titre français ni lieu', () => {
+  const f = ficheDepuisEntite({ id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [objet('Q159907')], P571: [date(1967)], P186: [objet('Q207849'), objet('Q12321255')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } }, LIBELLES);
+  assert.equal(f.question, 'figurations');
+  assert.equal(f.titre, 'A Bigger Splash');
+  assert.match(f.doutes.titre, /anglais/);
+  assert.equal(f.technique, 'Acrylique sur toile');
+  assert.equal(f.lieu, 'À renseigner');
+  assert.deepEqual([f.h, f.l, f.fichier], [null, null, null]);
+  assert.deepEqual(f.pages, { fr: null, en: 'A Bigger Splash' });
+});
+
+test('des matériaux qui ne s\'assemblent pas clairement sont listés et signalés, jamais inventés', () => {
+  const doutes = {};
+  assert.equal(techniqueLisible(['parchemin', 'peinture à l\'huile', 'toile'], doutes), 'Huile, parchemin, toile');
+  assert.match(doutes.technique, /sans dire comment/);
+  assert.equal(techniqueLisible([], {}), 'À renseigner');
+  assert.equal(techniqueLisible(['tempera'], {}), 'Tempera');
+});
+
+test('les identifiants à traduire sont ceux de l\'artiste, du lieu et des matériaux', () => {
+  assert.deepEqual(identifiantsLies(REMBRANDT).sort(), ['Q12321255', 'Q180788', 'Q296955', 'Q5598']);
+});
+
+test('la recherche est limitée aux œuvres d\'art', () => {
+  assert.match(FILTRE_OEUVRES, /^haswbstatement:P31=Q3305213\|P31=Q125191/);
+});
+
+// ---------- Recherche complète, avec un faux réseau qui répond comme les API de Wikimedia ----------
+const HOCKNEY = { id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [objet('Q159907')], P571: [date(1967)], P186: [objet('Q207849'), objet('Q12321255')], P195: [objet('Q430682')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } };
+function fauxReseau({ recherches, suggestion = null }) {
+  const appels = [];
+  const appel = async (adresse) => {
+    const u = new URL(adresse); const p = u.searchParams; appels.push(adresse);
+    assert.equal(p.get('origin'), '*');
+    let corps = {};
+    if (p.get('list') === 'search' && u.host === 'fr.wikipedia.org') corps = { query: { searchinfo: suggestion ? { suggestion } : {} } };
+    else if (p.get('list') === 'search') {
+      assert.ok(p.get('srsearch').endsWith(FILTRE_OEUVRES));
+      corps = { query: { search: (recherches[p.get('srsearch').replace(` ${FILTRE_OEUVRES}`, '')] || []).map((title) => ({ title })) } };
+    } else if (p.get('action') === 'wbgetentities' && p.get('props') === 'labels') {
+      corps = { entities: Object.fromEntries(p.get('ids').split('|').map((id) => [id, { id, labels: LIBELLES[id] ? { fr: { value: LIBELLES[id] } } : {} }])) };
+    } else if (p.get('action') === 'wbgetentities') {
+      const connues = { Q3630743: REMBRANDT, Q673984: HOCKNEY };
+      corps = { entities: Object.fromEntries(p.get('ids').split('|').map((id) => [id, connues[id] || { id, missing: '' }])) };
+    } else if (p.get('prop') === 'pageimages' && u.host === 'www.wikidata.org') {
+      corps = { query: { pages: { 1: { title: 'Q3630743', thumbnail: { source: 'https://upload.wikimedia.org/libre.jpg', width: 640, height: 800 } } } } };
+    } else if (p.get('prop') === 'pageimages' && u.host === 'en.wikipedia.org') {
+      corps = { query: { pages: { 2: { title: 'A Bigger Splash', thumbnail: { source: 'https://upload.wikimedia.org/droits.jpg', width: 323, height: 319 } } } } };
+    } else if (p.get('prop') === 'pageimages') corps = { query: { pages: {} } };
+    return { ok: true, json: async () => corps };
+  };
+  return { appel, appels };
+}
+
+test('une recherche donne des fiches avec leur image : libre si Wikidata en désigne une, sinon celle de Wikipédia', async () => {
+  const { appel } = fauxReseau({ recherches: { 'autoportrait splash': ['Q3630743', 'Q673984', 'Q999'] } });
+  const { resultats, suggestion } = await chercherSurLeWeb('  autoportrait splash ', { appel });
+  assert.equal(suggestion, null);
+  assert.deepEqual(resultats.map((f) => [f.id, f.artiste, f.image, f.imageLibre]), [
+    ['wd-Q3630743', 'Rembrandt', 'https://upload.wikimedia.org/libre.jpg', true],
+    ['wd-Q673984', 'David Hockney', 'https://upload.wikimedia.org/droits.jpg', false],
+  ]);
+  assert.equal(resultats[0].ratio, 0.8);
+  assert.equal(resultats[1].lieu, 'Tate');
+  assert.ok(!('fichier' in resultats[0]) && !('pages' in resultats[0]));
+});
+
+test('une faute de frappe : la version corrigée est cherchée et ses résultats passent devant', async () => {
+  const { appel } = fauxReseau({ recherches: { rembrant: [], rembrandt: ['Q3630743'] }, suggestion: 'rembrandt' });
+  const r = await chercherSurLeWeb('rembrant', { appel });
+  assert.equal(r.suggestion, 'rembrandt');
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q3630743']);
+});
+
+test('une correction douteuse est ignorée quand la demande donne déjà des œuvres, ou quand elle ne donne rien', async () => {
+  const assez = fauxReseau({ recherches: { 'hockney splash': ['Q673984', 'Q3630743', 'Q1'], 'hockey splash': ['Q2'] }, suggestion: 'hockey splash' });
+  const r = await chercherSurLeWeb('hockney splash', { appel: assez.appel });
+  assert.equal(r.suggestion, null);
+  assert.equal(r.resultats[0].id, 'wd-Q673984');
+  const rien = fauxReseau({ recherches: {}, suggestion: 'autre chose' });
+  assert.deepEqual(await chercherSurLeWeb('zzzz', { appel: rien.appel }), { resultats: [], suggestion: null });
+});
+
+test('un réseau coupé fait échouer la recherche, pour que l\'app se replie sur ses fiches enregistrées', async () => {
+  await assert.rejects(chercherSurLeWeb('rembrandt', { appel: async () => { throw new TypeError('Failed to fetch'); } }));
+});

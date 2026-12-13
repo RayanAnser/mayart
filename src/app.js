@@ -1,0 +1,1189 @@
+import { CARTES, QUESTIONS } from './cards.js';
+import { CATALOGUE } from './catalogue.js';
+import { chercher, normaliser } from './recherche.js';
+import { composerQuiz, TYPES } from './quiz.js';
+import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
+import { chercherSurLeWeb, telecharger } from './web.js';
+import { lireImages, garderImage, viderImages } from './images.js';
+import { charger, enregistrer, reinitialiser, rangerLesImagesAPart } from './store.js';
+import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag } from './tags.js';
+
+const SECONDES_PAR_CARTE = 22;
+const DUREE_ANNULER = 6000;
+const TAILLE_HASARD = 10;
+const TAILLE_QUIZ = 10;
+const DELAI_WEB = 400; // attendre la fin de la frappe avant d'interroger le web
+const PATIENCE_WEB = 8000;
+const LIBELLES = { revoir: 'À revoir', difficile: 'Difficile', su: 'Su', facile: 'Facile' };
+const racine = document.getElementById('app');
+const annonce = document.getElementById('annonce');
+
+let donnees = charger();
+let plan = creerPlanificateur(donnees.reglages);
+let filtre = 'tout';
+let ordre = melanger(toutesLesCartes().map((c) => c.id));
+let vue = { nom: 'mur' };
+let derniereNote = null; // pour « Annuler »
+let minuterieToast = null;
+let minuterieAnnuler = null;
+// Les tags ne sont calculés que lorsqu'on les demande (feuille de tags, révision par tag), puis gardés en mémoire.
+const cacheTags = new Map();
+
+// ---------- Données ----------
+function toutesLesCartes() { return [...CARTES, ...donnees.ajoutees]; }
+function carte(id) { return toutesLesCartes().find((c) => c.id === id); }
+function imageDe(c) {
+  const perso = donnees.images[c.id] || imagesDeSession[c.id];
+  if (perso) return perso;
+  return c.image ? { src: c.image, ratio: c.ratio } : null;
+}
+// Les images ajoutées vont dans IndexedDB. Si le navigateur le refuse, elles restent avec le reste dans
+// localStorage ; et si celui-ci est plein, l'image ne vit que le temps de la visite, sans bloquer
+// l'enregistrement des notes.
+const imagesDeSession = {};
+let baseImages = false;
+async function chargerImages() {
+  const gardees = await lireImages();
+  const anciennes = Object.entries(donnees.images).filter(([id]) => !gardees[id]);
+  await Promise.all(anciennes.map(([id, image]) => garderImage(id, image)));
+  donnees.images = { ...donnees.images, ...gardees };
+  baseImages = true;
+  rangerLesImagesAPart(true);
+  if (anciennes.length) enregistrer(donnees);
+}
+async function garderImageDe(id, image) {
+  donnees.images[id] = image;
+  if (baseImages) {
+    try { await garderImage(id, image); return true; } catch { return false; }
+  }
+  if (enregistrer(donnees)) return true;
+  delete donnees.images[id];
+  imagesDeSession[id] = image;
+  enregistrer(donnees);
+  return false;
+}
+function avecImage() { return toutesLesCartes().filter((c) => imageDe(c)); }
+function etatDe(c) { return donnees.etats[c.id] || (donnees.etats[c.id] = plan.etatNeuf(new Date())); }
+function revisables() { return avecImage().map((c) => ({ id: c.id, etat: etatDe(c) })); }
+function fileDuJour() { return plan.fileDuJour(revisables(), new Date(), donnees.jour); }
+function estDuJour(id, file = fileDuJour()) { return file.cartes.some((f) => f.id === id); }
+function minutesPour(n) { return Math.max(1, Math.round((n * SECONDES_PAR_CARTE) / 60)); }
+function annee(c) { return Number(/\d{4}/.exec(c.date)?.[0]) || 9999; }
+function tagsDe(c) {
+  if (!cacheTags.has(c.id)) cacheTags.set(c.id, tagsEffectifs(c, donnees.tags[c.id]));
+  return cacheTags.get(c.id);
+}
+function tousLesTags() {
+  const compte = new Map();
+  for (const c of avecImage()) for (const t of tagsDe(c)) compte.set(t, (compte.get(t) || 0) + 1);
+  return [...compte.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
+}
+
+function melanger(liste) {
+  const a = [...liste];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// ---------- Outils d'affichage ----------
+const ech = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fr = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+const mouvementReduit = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function dimensions(c) {
+  if (c.diam) return `diam. ${fr(c.diam)} cm`;
+  if (c.h && c.l) return `${fr(c.h)} × ${fr(c.l)} cm`;
+  if (c.h) return `h. ${fr(c.h)} cm`;
+  return 'À renseigner';
+}
+function dire(texte) { annonce.textContent = ''; requestAnimationFrame(() => { annonce.textContent = texte.replaceAll("'", '’'); }); }
+function quand(echeance) {
+  const reste = echeance - Date.now();
+  if (echeance <= finDeJournee(new Date())) return 'aujourd\'hui';
+  if (echeance <= finDeJournee(new Date(Date.now() + 86400000))) return 'demain';
+  return `dans ${libelleIntervalle(reste)}`;
+}
+const trait = (taille, chemin, epaisseur = 1.7) => `<svg width="${taille}" height="${taille}" viewBox="0 0 ${taille} ${taille}" aria-hidden="true"><path d="${chemin}" stroke="currentColor" stroke-width="${epaisseur}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICONES = {
+  croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
+  petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
+  coche: trait(14, 'M2 7.5l3.5 3.5L12 3.5', 1.8),
+  plus: trait(22, 'M11 3v16M3 11h16', 2.2),
+  melange: trait(22, 'M2 6h4l8 10h5M2 16h4l2.5-3.1M12.5 8.1L14 6h5M16.5 3.5L19 6l-2.5 2.5M16.5 13.5L19 16l-2.5 2.5', 1.6),
+  plein: trait(20, 'M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5'),
+  gauche: trait(20, 'M12.5 4l-6 6 6 6', 1.8),
+  droite: trait(20, 'M7.5 4l6 6-6 6', 1.8),
+  annuler: trait(18, 'M6.5 3L3 6.5 6.5 10M3 6.5h7.5a4.5 4.5 0 010 9H7'),
+  tag: trait(14, 'M1.5 1.5h5l6 6-5 5-6-6zM4.4 4.4h.01', 1.5),
+  image: trait(22, 'M3 4h16v14H3zM3 14l4.5-4.5 4 4 3-3L19 15M14 8h.01', 1.5),
+  doute: '<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5l6 10.5H1z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M7 5.5v3M7 10v.6" stroke="currentColor" stroke-width="1.4"/></svg>',
+};
+
+function navigation(actif) {
+  const lien = (nom, texte) => `<a href="#${nom}" ${actif === nom ? 'aria-current="page"' : ''}>${texte}</a>`;
+  return `<nav class="nav" aria-label="Navigation principale">${lien('mur', 'Mur')}
+    <a href="#ajouter" class="nav-plus" aria-label="Ajouter une œuvre" ${actif === 'ajouter' ? 'aria-current="page"' : ''}>${ICONES.plus}</a>
+    ${lien('revisions', 'Révisions')}</nav>`;
+}
+
+function afficher() {
+  document.querySelector('.feuille')?.remove();
+  const rendu = { mur: vueMur, carte: vueCarte, fin: vueFin, revisions: vueRevisions, quiz: vueQuiz, ajouter: vueAjouter, confirmer: vueConfirmer, validation: vueValidation }[vue.nom];
+  racine.innerHTML = rendu();
+  racine.dataset.vue = vue.nom;
+  apostrophes(racine);
+  const cible = racine.querySelector('[data-focus]');
+  if (cible) cible.focus({ preventScroll: true });
+  if (vue.nom !== 'carte') window.scrollTo(0, 0);
+}
+// Apostrophes typographiques dans tout le texte affiché, sans toucher aux champs de saisie.
+function apostrophes(noeud) {
+  const marche = document.createTreeWalker(noeud, NodeFilter.SHOW_TEXT);
+  for (let t = marche.nextNode(); t; t = marche.nextNode()) if (t.nodeValue.includes("'")) t.nodeValue = t.nodeValue.replaceAll("'", '’');
+}
+function adresse(h) { try { history.replaceState(null, '', h); } catch { /* cadre sans historique : la vue change quand même */ } }
+function aller(nouvelle) {
+  if (nouvelle.nom === 'ajouter' && vue.nom !== 'ajouter') reprendreLeWeb();
+  vue = nouvelle;
+  const onglet = { mur: '#mur', revisions: '#revisions', ajouter: '#ajouter' }[vue.nom];
+  if (onglet && location.hash !== onglet && !(onglet === '#mur' && !location.hash)) adresse(onglet);
+  afficher();
+}
+
+// ---------- Mur d'œuvres ----------
+function vueMur() {
+  const file = fileDuJour();
+  const n = file.cartes.length;
+  const filtrees = ordre.map(carte).filter(Boolean).filter((c) => filtre === 'tout' || c.question === filtre);
+  const cartes = filtrees.filter((c) => imageDe(c));
+  const sans = filtrees.filter((c) => !imageDe(c));
+  const puce = (id, texte) => `<button type="button" class="puce" data-filtre="${id}" aria-pressed="${filtre === id}">${texte}</button>`;
+  const tuiles = cartes.map((c) => {
+    const img = imageDe(c);
+    const du = estDuJour(c.id, file);
+    return `<button type="button" class="tuile ${c.forme === 'tondo' ? 'tuile-tondo' : ''}" data-ouvrir="${c.id}" aria-label="${du ? 'À réviser aujourd\'hui. ' : ''}${ech(c.alt || 'Œuvre')}">
+      <img src="${ech(img.src)}" alt="" loading="lazy" style="aspect-ratio:${img.ratio}">
+      ${du ? '<span class="etiquette">du jour</span>' : ''}</button>`;
+  }).join('');
+  const duJour = n > 0
+    ? `<button type="button" class="du-jour" data-action="seance">${n} du jour<span class="cache"> : commencer la révision, environ ${minutesPour(n)} min</span></button>`
+    : '<span class="a-jour">À jour</span>';
+  let info = '';
+  if (n === 0) {
+    const prochaines = revisables().filter((f) => !estNeuve(f.etat)).map((f) => f.etat.due).sort((a, b) => a - b);
+    info = `<p class="info-mur">Tout est revu pour aujourd'hui.${prochaines.length ? ` Prochaine œuvre ${quand(prochaines[0])}.` : ''}</p>`;
+  } else if (file.reportees) {
+    info = `<p class="info-mur">${file.reportees} œuvres en retard sont étalées sur les prochains jours.</p>`;
+  }
+  // Une œuvre sans image : toucher sa ligne ouvre directement le choix de la photo.
+  const sansImage = sans.length ? `<section class="sans-liste">
+      <h2>En attente d'une image</h2>
+      <p class="legende">Pas d'image trouvée pour ces œuvres. Enregistre une image depuis le web, puis touche la ligne pour la choisir : elle reste sur ton téléphone.</p>
+      <ul class="lignes">${sans.map((c) => `<li><label class="ligne">
+        <span class="ligne-vide" aria-hidden="true">${ICONES.image}</span>
+        <span class="ligne-texte"><b>${ech(c.artiste)}</b><span>${ech(c.titre)}, ${ech(c.date)}</span></span>
+        <span class="ligne-statut">Ajouter ma photo</span>
+        <input type="file" accept="image/*" data-image="${c.id}" class="cache"></label>
+        <a class="ligne-lien" href="${ech(rechercheDImages(c))}" target="_blank" rel="noopener">Chercher une image sur le web</a></li>`).join('')}</ul>
+    </section>` : '';
+  return `<main class="mur">
+    <header class="mur-tete">
+      <h1 class="marque">MAYART</h1>
+      <div class="mur-actions">${duJour}
+        <button type="button" class="icone" data-action="melanger" aria-label="Mélanger les œuvres">${ICONES.melange}</button></div>
+    </header>
+    <div class="puces" role="group" aria-label="Filtrer par question du programme">${puce('tout', 'Tout')}${puce('autoportrait', 'Autoportrait')}${puce('figurations', 'Figurations')}</div>
+    ${info}
+    ${cartes.length ? `<div class="grille">${tuiles}</div>` : ''}
+    ${sansImage}
+  </main>
+  <div class="bas">${navigation('mur')}</div>`;
+}
+
+// ---------- Carte : un seul objet, deux faces ----------
+function fermerToast() { document.querySelector('.toast')?.remove(); clearTimeout(minuterieToast); }
+function ouvrir(id) {
+  fermerToast();
+  if (estDuJour(id)) return demarrerSeance(id);
+  return aller({ nom: 'carte', mode: 'feuilleter', id, face: 'recto' });
+}
+const seanceVide = () => ({ nom: 'carte', mode: 'seance', face: 'recto', debut: Date.now(), notes: { revoir: 0, difficile: 0, su: 0, facile: 0 }, revues: 0 });
+// Séance du jour : la file vient du planificateur. `premiere` : l'œuvre touchée sur le mur passe en tête.
+function demarrerSeance(premiere) {
+  fermerToast();
+  const file = fileDuJour().cartes;
+  const suivante = (premiere && file.find((f) => f.id === premiere)) || plan.prochaine(file, new Date());
+  if (!suivante) return aller({ nom: 'mur' });
+  aller({ ...seanceVide(), id: suivante.id, total: file.length });
+}
+// Séance libre (tag, programme, aléatoire) : une liste choisie par la personne. Chaque note compte pour le planificateur.
+function demarrerSeanceLibre(ids, { dansLOrdre = false } = {}) {
+  fermerToast();
+  const dispo = ids.filter((id) => imageDe(carte(id)));
+  const liste = dansLOrdre ? dispo : melanger(dispo);
+  if (!liste.length) return toast('Aucune œuvre avec image dans cette sélection', false);
+  aller({ ...seanceVide(), libre: true, liste, id: liste[0], total: liste.length });
+}
+function resteDeLaSeance() { return vue.libre ? vue.liste.length : fileDuJour().cartes.length; }
+function listeFeuilleter() {
+  return ordre.map(carte).filter(Boolean).filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
+}
+
+// Les tags de l'œuvre, sur sa fiche : ceux ajoutés à la main d'abord, puis ceux déduits de la fiche.
+function listeTagsFiche(c) {
+  const miens = donnees.tags[c.id]?.ajoutes || [];
+  const tags = tagsDe(c);
+  // Le nom de l'artiste est déjà écrit en grand juste au-dessus : son tag passe en dernier.
+  const rang = (t) => (miens.some((m) => memeTag(m, t)) ? 0 : memeTag(t, c.artiste || '') ? 2 : 1);
+  const ordonnes = [0, 1, 2].flatMap((r) => tags.filter((t) => rang(t) === r));
+  return ordonnes.map((t) => `<li class="tag">${ech(t)}</li>`).join('') || '<li class="tag tag-aucun">Aucun tag</li>';
+}
+
+// La fiche : ce qu'il faut savoir par cœur d'abord et en grand (artiste, titre, date, dimensions), le reste en dessous.
+function texteFiche(c, { statut = '', focus = false } = {}) {
+  const doute = (champ) => (c.doutes && c.doutes[champ]
+    ? ` <button type="button" class="doute" data-doute="${champ}" aria-label="À vérifier : ${ech(c.doutes[champ])}">${ICONES.doute}<span>à vérifier</span></button>` : '');
+  const origine = c.source
+    ? `Source : <a href="${ech(c.source.url)}" target="_blank" rel="noopener">${ech(c.source.nom)}</a>, ${c.source.verifiee ? 'vérifiée auprès du musée' : 'à confronter au musée'}`
+    : 'Fiche saisie à la main';
+  return `<div class="fiche-texte">
+      <h2 class="artiste" tabindex="-1" ${focus ? 'data-focus' : ''}>${ech(c.artiste)}</h2>
+      <p class="titre">${ech(c.titre)}</p>
+      ${c.titreAlt ? `<p class="titre-alt">Aussi : ${ech(c.titreAlt)}</p>` : ''}
+      <dl class="fiche">
+        <div class="fiche-gros"><dt>Date${doute('date')}</dt><dd>${ech(c.date)}</dd></div>
+        <div class="fiche-gros"><dt>Dimensions${doute('dimensions')}</dt><dd class="mesure">${dimensions(c)}</dd></div>
+        <div class="fiche-rang"><dt>Technique</dt><dd>${ech(c.technique)}${doute('technique')}</dd></div>
+        <div class="fiche-rang"><dt>Lieu</dt><dd>${ech(c.lieu)}${doute('lieu')}</dd></div>
+      </dl>
+      <div class="fiche-tags">
+        <ul class="tags tags-fiche" aria-label="Tags">${listeTagsFiche(c)}</ul>
+        <button type="button" class="tag tag-plus" data-action="tags" aria-label="Voir tous les tags de cette œuvre, en ajouter ou en retirer">${ICONES.tag}<span>Tags</span></button>
+      </div>
+      <p class="origine">${origine}${c.imageSousDroits || imageDe(c)?.sousDroits ? '. Image sous droits, pour ton usage personnel' : ''}</p>
+      <p class="source">${ech(QUESTIONS[c.question] || '')}.${statut ? ` ${statut}` : ''}</p>
+    </div>`;
+}
+
+function vueCarte() {
+  const c = carte(vue.id);
+  const img = imageDe(c);
+  const enSeance = vue.mode === 'seance';
+  const reste = enSeance ? resteDeLaSeance() : 0;
+  const compteur = enSeance ? `<span class="pastille" aria-label="Il reste ${pluriel(reste, 'œuvre')}">Reste ${reste}</span>` : '<span class="pastille">Feuilleter</span>';
+  const progression = enSeance ? `<div class="progression" aria-hidden="true"><div style="transform:scaleX(${Math.min(1, 1 - reste / Math.max(vue.total, reste, 1))})"></div></div>` : '';
+  const annulable = enSeance && derniereNote && Date.now() < derniereNote.jusqua;
+  const barre = `<header class="barre">
+      <div class="barre-groupe">
+        <button type="button" class="pastille pastille-bouton" data-action="fermer" aria-label="${enSeance ? 'Quitter la séance' : 'Revenir au mur'}">${ICONES.croix}</button>
+        ${annulable ? `<button type="button" class="pastille pastille-annuler" data-action="annuler">${ICONES.annuler}<span>Annuler</span></button>` : ''}
+      </div>
+      <div class="barre-groupe">${compteur}
+        <button type="button" class="pastille pastille-bouton" data-action="plein" aria-label="Voir l'œuvre en plein écran">${ICONES.plein}</button>
+      </div>
+    </header>${progression}`;
+
+  const recto = vue.face === 'recto';
+  const tondo = c.forme === 'tondo';
+  let statut = '';
+  let pied;
+  if (enSeance) {
+    const ap = plan.apercu(etatDe(c), new Date());
+    const bouton = (note, touche) => `<button type="button" class="note note-${note}" data-note="${note}"><span>${LIBELLES[note]}</span><small>${ap[note].libelle}</small><kbd aria-hidden="true">${touche}</kbd></button>`;
+    pied = `<footer class="pied">
+      <div class="pied-recto"><button type="button" class="retourner-bas" data-action="retourner">Voir la fiche</button></div>
+      <div class="pied-verso"><div class="notes" role="group" aria-label="Noter cette œuvre">${bouton('revoir', 1)}${bouton('difficile', 2)}${bouton('su', 3)}${bouton('facile', 4)}</div></div>
+    </footer>`;
+  } else {
+    const e = etatDe(c);
+    statut = estNeuve(e) ? 'Pas encore commencée.' : `Prochaine révision ${quand(e.due)}.`;
+    pied = `<footer class="pied"><div class="pied-feuilleter">
+      <button type="button" class="pastille pastille-bouton" data-action="precedente" aria-label="Œuvre précédente">${ICONES.gauche}</button>
+      <button type="button" class="retourner-bas" data-action="retourner">Retourner la carte</button>
+      <button type="button" class="pastille pastille-bouton" data-action="suivante" aria-label="Œuvre suivante">${ICONES.droite}</button>
+    </div></footer>`;
+  }
+  return `<main class="carte" data-face="${vue.face}" data-mode="${vue.mode}">${barre}
+    <div class="scene">
+      <div class="glissable" data-glisser data-face="${vue.face}">
+        <div class="retournable">
+          <section class="face face-recto" aria-label="Œuvre" ${recto ? '' : 'inert'}>
+            <div class="ambiance" aria-hidden="true" style="background-image:url('${ech(img.src)}')"></div>
+            <button type="button" class="zone" data-action="retourner" ${recto ? 'data-focus' : ''} aria-label="Retourner la carte pour voir la fiche. ${ech(c.alt || '')}">
+              <span class="oeuvre ${tondo ? 'tondo' : ''}" style="--ratio:${img.ratio}"><img src="${ech(img.src)}" alt=""></span>
+            </button>
+          </section>
+          <section class="face face-verso" aria-label="Fiche" data-retour ${recto ? 'inert' : ''}><div class="fiche-corps">
+            <figure class="cotes ${tondo ? 'cotes-tondo' : ''}" style="--ratio:${img.ratio}"><div class="cotes-cadre">
+              <button type="button" class="cotes-image" data-action="retourner" aria-label="Retourner la carte pour revoir l'œuvre"><img src="${ech(img.src)}" alt=""></button>
+              ${tondo || !c.h ? '' : `<span class="cote cote-v" aria-hidden="true"><b>${fr(c.h)} cm</b></span>`}
+              ${c.diam || c.l ? `<span class="cote cote-h" aria-hidden="true"><b>${c.diam ? `diam. ${fr(c.diam)} cm` : `${fr(c.l)} cm`}</b></span>` : ''}
+            </div></figure>
+            ${texteFiche(c, { statut, focus: !recto })}
+          </div></section>
+        </div>
+        <span class="tampon" aria-hidden="true"></span>
+      </div>
+    </div>${pied}</main>`;
+}
+
+// Retourner : la carte tourne sur elle-même, rien n'est redessiné.
+function retourner() {
+  if (vue.nom !== 'carte') return;
+  const c = carte(vue.id);
+  vue.face = vue.face === 'recto' ? 'verso' : 'recto';
+  const verso = vue.face === 'verso';
+  racine.querySelector('.carte').dataset.face = vue.face;
+  racine.querySelector('.glissable').dataset.face = vue.face;
+  racine.querySelector('.face-recto').inert = verso;
+  racine.querySelector('.face-verso').inert = !verso;
+  racine.querySelector(verso ? '.face-verso .artiste' : '.zone').focus({ preventScroll: true });
+  if (verso) dire(`Fiche. ${c.artiste}, ${c.titre}. ${c.date}. ${dimensions(c)}. ${c.technique}. ${c.lieu}.`);
+  else dire('Œuvre.');
+  if (verso && vue.mode === 'seance' && !donnees.conseilVu) {
+    donnees.conseilVu = true; enregistrer(donnees);
+    toast('« Difficile » veut dire : su, mais avec effort. Tu peux aussi glisser la carte : à gauche « À revoir », à droite « Su ».', false);
+  }
+}
+
+// La carte qui part : un double de la carte s'envole pendant que la suivante est déjà là, utilisable.
+function sortie(sens) {
+  const el = racine.querySelector('.glissable'); const scene = racine.querySelector('.scene');
+  if (!el || !scene || !el.animate || mouvementReduit()) return;
+  const r = scene.getBoundingClientRect();
+  const double = el.cloneNode(true);
+  double.removeAttribute('data-glisser');
+  double.classList.add('fantome');
+  double.inert = true;
+  double.setAttribute('aria-hidden', 'true');
+  const depart = el.style.transform || 'translateX(0px) rotate(0deg)';
+  Object.assign(double.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, transform: depart, transition: 'none' });
+  document.body.appendChild(double);
+  const fin = () => double.remove();
+  double.animate([{ transform: depart }, { transform: `translateX(${sens * 125}vw) rotate(${sens * 18}deg)` }], { duration: 380, easing: 'cubic-bezier(.45,0,.85,.45)', fill: 'forwards' }).onfinish = fin;
+  setTimeout(fin, 700);
+}
+
+function noter(note) {
+  const c = carte(vue.id);
+  const avant = etatDe(c);
+  const maintenant = new Date();
+  const { etat, journal } = plan.noter(avant, note, maintenant);
+  derniereNote = {
+    id: c.id, etat: avant, jour: { ...donnees.jour }, longueurJournal: donnees.journal.length, jusqua: Date.now() + DUREE_ANNULER,
+    vue: { ...vue, notes: vue.notes && { ...vue.notes }, liste: vue.liste && [...vue.liste] },
+  };
+  // La note est enregistrée avant que l'interface passe à la suite.
+  donnees.etats[c.id] = etat;
+  donnees.journal.push({ id: c.id, ...journal });
+  if (estNeuve(avant)) donnees.jour.nouvelles += 1; else if (!estEnApprentissage(avant)) donnees.jour.revisions += 1;
+  enregistrer(donnees);
+  const message = `Noté « ${LIBELLES[note]} » : revient ${note === 'revoir' || estEnApprentissage(etat) ? `dans ${libelleIntervalle(etat.due - maintenant.getTime())}` : quand(etat.due)}`;
+  vue.notes[note] += 1; vue.revues += 1;
+  let suivante;
+  if (vue.libre) {
+    const faite = vue.liste.shift();
+    if (note === 'revoir') vue.liste.push(faite); // revient en fin de séance
+    suivante = vue.liste.length ? { id: vue.liste[0] } : null;
+  } else {
+    suivante = plan.prochaine(fileDuJour().cartes, maintenant);
+  }
+  if (suivante) {
+    sortie(note === 'revoir' ? -1 : 1);
+    vue.id = suivante.id; vue.face = 'recto';
+    afficher();
+    clearTimeout(minuterieAnnuler);
+    minuterieAnnuler = setTimeout(() => racine.querySelector('.pastille-annuler')?.remove(), DUREE_ANNULER);
+  } else {
+    donnees.seancesFaites += 1; enregistrer(donnees);
+    aller({ nom: 'fin', notes: vue.notes, revues: vue.revues, duree: Date.now() - vue.debut });
+    toast(message, true);
+  }
+  dire(message);
+}
+
+function annuler() {
+  if (!derniereNote) return;
+  fermerToast();
+  donnees.etats[derniereNote.id] = derniereNote.etat;
+  donnees.jour = derniereNote.jour;
+  donnees.journal.length = derniereNote.longueurJournal;
+  enregistrer(donnees);
+  const v = derniereNote.vue;
+  derniereNote = null;
+  aller({ ...v, face: 'verso' });
+  dire('Note annulée');
+}
+
+function toast(texte, avecAnnuler) {
+  fermerToast();
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.setAttribute('role', 'status');
+  t.innerHTML = `<span>${ech(texte)}</span>${avecAnnuler ? '<button type="button" data-action="annuler">Annuler</button>' : ''}`;
+  apostrophes(t);
+  document.body.appendChild(t);
+  minuterieToast = setTimeout(() => t.remove(), avecAnnuler ? DUREE_ANNULER : Math.max(2500, texte.length * 70));
+}
+
+function deplacer(sens) {
+  const liste = listeFeuilleter();
+  const i = liste.indexOf(vue.id);
+  if (liste.length < 2) return;
+  sortie(sens > 0 ? -1 : 1);
+  vue.id = liste[((i < 0 ? 0 : i) + sens + liste.length) % liste.length];
+  vue.face = 'recto';
+  afficher();
+}
+
+// ---------- Plein écran : l'œuvre entière sur fond noir, puis agrandie d'un toucher ----------
+function pleinEcran() {
+  const c = carte(vue.id); const img = imageDe(c);
+  const z = document.createElement('div');
+  z.className = 'plein';
+  z.setAttribute('role', 'dialog'); z.setAttribute('aria-modal', 'true'); z.setAttribute('aria-label', 'Œuvre en plein écran');
+  z.style.setProperty('--ratio', img.ratio);
+  z.classList.toggle('plein-tondo', c.forme === 'tondo');
+  z.innerHTML = `<div class="plein-zone"><button type="button" class="plein-image" data-action="loupe" aria-label="Agrandir ou réduire l'œuvre. ${ech(c.alt || '')}"><img src="${ech(img.src)}" alt=""></button></div>
+    <button type="button" class="pastille pastille-bouton plein-fermer" data-action="fermer-plein" aria-label="Quitter le plein écran">${ICONES.croix}</button>
+    <p class="plein-aide" aria-hidden="true">Touche l'œuvre pour l'agrandir</p>`;
+  apostrophes(z);
+  document.body.appendChild(z);
+  // Le vrai plein écran du navigateur, quand il est permis ; sinon le fond noir couvre déjà toute la fenêtre.
+  try { z.requestFullscreen?.()?.catch(() => {}); } catch { /* refusé : on garde le fond noir */ }
+  z.querySelector('.plein-fermer').focus();
+}
+function loupe() {
+  const z = document.querySelector('.plein');
+  if (!z) return;
+  const grand = z.toggleAttribute('data-loupe');
+  const zone = z.querySelector('.plein-zone');
+  zone.scrollLeft = grand ? (zone.scrollWidth - zone.clientWidth) / 2 : 0;
+  zone.scrollTop = grand ? (zone.scrollHeight - zone.clientHeight) / 3 : 0;
+  z.querySelector('.plein-aide').textContent = grand ? 'Fais glisser pour explorer, touche pour revenir' : 'Touche l’œuvre pour l’agrandir';
+}
+function fermerPlein() {
+  const z = document.querySelector('.plein');
+  if (!z) return;
+  z.remove();
+  if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {});
+  racine.querySelector('[data-action="plein"]')?.focus();
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) fermerPlein(); });
+
+// ---------- Tags : calculés et montrés seulement quand on les demande ----------
+function feuilleTags() {
+  const c = carte(vue.id);
+  let f = document.querySelector('.feuille');
+  if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
+  const tags = tagsDe(c);
+  const autres = tousLesTags().map(([t]) => t).filter((t) => !tags.some((x) => memeTag(x, t))).slice(0, 8);
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille" tabindex="-1">Tags de ${ech(c.titre)}</h2>
+      <p class="legende">Les tags viennent de la fiche. Touche un tag pour le retirer, ou ajoute les tiens.</p>
+      <ul class="tags tags-edition">${tags.map((t) => `<li><button type="button" class="tag tag-bouton" data-retirer-tag="${ech(t)}" aria-label="Retirer le tag ${ech(t)}">${ech(t)}${ICONES.petiteCroix}</button></li>`).join('') || '<li class="legende">Aucun tag.</li>'}</ul>
+      <form class="tag-form" data-form-tag>
+        <label class="cache" for="nouveau-tag">Nouveau tag</label>
+        <input id="nouveau-tag" maxlength="40" autocomplete="off" placeholder="Nouveau tag, par exemple miroir">
+        <button type="submit" class="tag-valider">Ajouter</button>
+      </form>
+      ${autres.length ? `<p class="legende">Déjà utilisés ailleurs</p>
+      <ul class="tags tags-edition">${autres.map((t) => `<li><button type="button" class="tag tag-bouton tag-propose" data-ajouter-tag="${ech(t)}" aria-label="Ajouter le tag ${ech(t)}">${ICONES.plus}${ech(t)}</button></li>`).join('')}</ul>` : ''}
+      <button type="button" class="secondaire" data-action="fermer-feuille">Terminé</button>
+    </div>`;
+  apostrophes(f);
+}
+function changerTags(operation, tag) {
+  const c = carte(vue.id);
+  donnees.tags[c.id] = operation(donnees.tags[c.id] || {}, tag, c);
+  cacheTags.delete(c.id);
+  enregistrer(donnees);
+  feuilleTags();
+  racine.querySelectorAll('.tags-fiche').forEach((liste) => { liste.innerHTML = listeTagsFiche(c); });
+}
+function fermerFeuille() {
+  const f = document.querySelector('.feuille');
+  if (!f) return;
+  f.remove();
+  racine.querySelector('.tag-plus, [data-action="choisir-tag"]')?.focus();
+}
+
+// Révision par tag : on entre un tag, ou on en choisit un dans la liste.
+let rechercheTag = '';
+function listeTagsAChoisir() {
+  const cle = normaliser(rechercheTag);
+  const tags = tousLesTags().filter(([t]) => !cle || normaliser(t).includes(cle));
+  return tags.map(([t, n]) => `<li><button type="button" class="tag tag-bouton" data-revision="tag:${ech(t)}" aria-label="Réviser le tag ${ech(t)}, ${pluriel(n, 'œuvre')}">${ech(t)}<span class="puce-nombre">${n}</span></button></li>`).join('')
+    || '<li class="legende">Aucune œuvre ne porte ce tag.</li>';
+}
+function feuilleChoixTag() {
+  rechercheTag = '';
+  const f = document.createElement('div');
+  f.className = 'feuille';
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille" tabindex="-1">Réviser par tag</h2>
+      <form class="tag-form tag-form-seul" data-form-choix-tag>
+        <label class="cache" for="choix-tag">Entre un tag</label>
+        <input id="choix-tag" data-tag-recherche maxlength="40" autocomplete="off" enterkeyhint="go" placeholder="Entre un tag : Rembrandt, toile, XVIIe…">
+      </form>
+      <p class="legende">ou choisis-en un</p>
+      <ul class="tags tags-edition" id="tags-a-choisir">${listeTagsAChoisir()}</ul>
+      <button type="button" class="secondaire" data-action="fermer-feuille">Fermer</button>
+    </div>`;
+  apostrophes(f);
+  document.body.appendChild(f);
+  document.getElementById('titre-feuille').focus();
+}
+
+// ---------- Fin de séance, fin de quiz ----------
+function vueFin() {
+  if (vue.quiz) return vueFinQuiz();
+  const demain = revisables().filter((f) => !estNeuve(f.etat) && f.etat.due <= finDeJournee(new Date(Date.now() + 86400000))).length;
+  const s = Math.round(vue.duree / 1000);
+  const duree = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}`;
+  const ligne = (note) => `<div><dt>${LIBELLES[note]}</dt><dd>${vue.notes[note]}</dd></div>`;
+  const encore = fileDuJour().cartes.length;
+  return `<main class="fin">
+    <h1 class="marque">MAYART</h1>
+    <div class="fin-corps">
+      <p class="sur">Séance terminée</p>
+      <h2 class="chiffre" tabindex="-1" data-focus>${vue.revues}</h2>
+      <p class="sous">réponse${vue.revues > 1 ? 's' : ''} en ${duree}</p>
+      <dl class="fiche-fin">${ligne('revoir')}${ligne('difficile')}${ligne('su')}${ligne('facile')}</dl>
+      <p class="sous">${encore ? `Il reste ${pluriel(encore, 'œuvre')} du jour.` : demain ? `Demain : ${demain} œuvre${demain > 1 ? 's' : ''} prévue${demain > 1 ? 's' : ''}.` : 'Rien de prévu demain pour l\'instant.'}</p>
+    </div>
+    <button type="button" class="principal" data-action="mur"><span>Revenir au mur</span></button>
+  </main>`;
+}
+function vueFinQuiz() {
+  const ratees = vue.ratees.map(carte).filter(Boolean);
+  return `<main class="fin">
+    <h1 class="marque">MAYART</h1>
+    <div class="fin-corps">
+      <p class="sur">Quiz terminé</p>
+      <h2 class="chiffre" tabindex="-1" data-focus aria-label="${vue.bonnes} bonnes réponses sur ${vue.total}">${vue.bonnes}<span class="chiffre-sur">/${vue.total}</span></h2>
+      <p class="sous">bonne${vue.bonnes > 1 ? 's' : ''} réponse${vue.bonnes > 1 ? 's' : ''}. Le quiz ne change pas ton calendrier de révision.</p>
+      ${ratees.length ? `<h3 class="fin-titre">À reprendre</h3>
+      <ul class="fin-liste">${ratees.map((c) => `<li><b>${ech(c.artiste)}</b>, ${ech(c.titre)}, ${ech(c.date)}</li>`).join('')}</ul>` : ''}
+    </div>
+    ${ratees.length ? `<button type="button" class="principal" data-action="reviser-ratees"><span>Réviser ${ratees.length > 1 ? `ces ${ratees.length} œuvres` : 'cette œuvre'}</span></button>` : ''}
+    <button type="button" class="${ratees.length ? 'secondaire' : 'principal'}" data-action="revisions"><span>Revenir aux révisions</span></button>
+  </main>`;
+}
+
+// ---------- Révisions : quatre cartes, quatre modes ----------
+function vueRevisions() {
+  const cartes = avecImage();
+  const n = cartes.length;
+  const tirage = Math.min(TAILLE_HASARD, n);
+  const questions = Math.min(TAILLE_QUIZ, n);
+  const mode = (classe, attributs, titre, texte, detail) => `<li><button type="button" class="mode mode-${classe}" ${attributs} ${n ? '' : 'disabled'}>
+      <b>${titre}</b><span>${texte}</span><small>${detail}</small></button></li>`;
+  let examen = '';
+  if (donnees.reglages.examen) {
+    const j = Math.ceil((new Date(`${donnees.reglages.examen}T00:00:00`).getTime() - Date.now()) / 86400000);
+    examen = `<p class="examen">${j > 0 ? `Écrit dans ${pluriel(j, 'jour')}.` : j === 0 ? 'L\'écrit est aujourd\'hui.' : 'La date de l\'écrit est passée.'}</p>`;
+  }
+  const option = (v) => `<option value="${v}" ${Math.abs(donnees.reglages.retention - v) < 0.001 ? 'selected' : ''}>${Math.round(v * 100)} %</option>`;
+  return `<main class="page">
+    <h1 class="marque">MAYART</h1>
+    <h2 class="page-titre" tabindex="-1" data-focus>Révisions</h2>
+    ${examen}
+    <ul class="modes">
+      ${mode('tag', 'data-action="choisir-tag"', 'Tag', 'Un artiste, un siècle, une technique : entre un tag ou choisis-le.', 'À toi de choisir')}
+      ${mode('programme', 'data-revision="programme"', 'Programme', 'Toutes les œuvres, question par question, de la plus ancienne à la plus récente.', `${pluriel(n, 'œuvre')}, ${minutesPour(n)} min`)}
+      ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort dans tout le mur.`, `${minutesPour(tirage)} min`)}
+      ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Une œuvre, quatre réponses : artiste, titre, date ou lieu.', `${pluriel(questions, 'question')}`)}
+    </ul>
+    <p class="legende">Tag, Programme et Aléatoire : chaque note compte, la prochaine révision de l'œuvre est recalculée. Le quiz ne change rien au calendrier.</p>
+    <details class="bloc reglages" ${vue.reglagesOuverts ? 'open' : ''}>
+      <summary>Réglages</summary>
+      <label>Date de l'écrit<input type="date" data-reglage="examen" value="${ech(donnees.reglages.examen)}"></label>
+      <label>Rétention visée<select data-reglage="retention">${option(0.85)}${option(0.9)}${option(0.95)}</select></label>
+      <p class="legende">Part des œuvres que tu veux encore savoir au moment où elles reviennent. Plus haut : plus de révisions.</p>
+      <label>Nouvelles œuvres par jour<input type="number" inputmode="numeric" min="0" max="50" data-reglage="nouvellesParJour" value="${donnees.reglages.nouvellesParJour}"></label>
+      <button type="button" class="secondaire" data-action="exporter">Copier l'export de mes données</button>
+      <button type="button" class="secondaire" data-action="reinitialiser">Réinitialiser la démonstration</button>
+      <p class="legende" id="retour-reglages" role="status"></p>
+    </details>
+  </main>
+  <div class="bas">${navigation('revisions')}</div>`;
+}
+function reviser(choix) {
+  const [mode, ...reste] = choix.split(':');
+  const valeur = reste.join(':');
+  const cartes = avecImage();
+  if (mode === 'tag') return demarrerSeanceLibre(cartes.filter((c) => tagsDe(c).some((t) => memeTag(t, valeur))).map((c) => c.id));
+  if (mode === 'programme') {
+    const rangs = Object.keys(QUESTIONS);
+    const ordonnees = [...cartes].sort((a, b) => rangs.indexOf(a.question) - rangs.indexOf(b.question) || annee(a) - annee(b));
+    return demarrerSeanceLibre(ordonnees.map((c) => c.id), { dansLOrdre: true });
+  }
+  return demarrerSeanceLibre(melanger(cartes.map((c) => c.id)).slice(0, TAILLE_HASARD));
+}
+
+// ---------- Quiz ----------
+function demarrerQuiz() {
+  const questions = composerQuiz(avecImage(), TAILLE_QUIZ);
+  if (!questions.length) return toast('Il faut au moins 4 œuvres avec image pour lancer un quiz', false);
+  fermerToast();
+  aller({ nom: 'quiz', questions, i: 0, bonnes: 0, ratees: [], reponse: null });
+}
+function vueQuiz() {
+  const q = vue.questions[vue.i];
+  const c = carte(q.id);
+  const img = imageDe(c);
+  const total = vue.questions.length;
+  return `<main class="quiz">
+    <header class="barre">
+      <div class="barre-groupe"><button type="button" class="pastille pastille-bouton" data-action="revisions" aria-label="Quitter le quiz">${ICONES.croix}</button></div>
+      <div class="barre-groupe"><span class="pastille">Question ${vue.i + 1} sur ${total}</span></div>
+    </header>
+    <div class="progression" aria-hidden="true"><div style="transform:scaleX(${vue.i / total})"></div></div>
+    <div class="quiz-image">
+      <div class="ambiance" aria-hidden="true" style="background-image:url('${ech(img.src)}')"></div>
+      <div class="quiz-cadre"><span class="oeuvre ${c.forme === 'tondo' ? 'tondo' : ''}" style="--ratio:${img.ratio}"><img src="${ech(img.src)}" alt="${ech(c.alt || 'Œuvre à reconnaître')}"></span></div>
+      <p class="quiz-legende" hidden></p>
+    </div>
+    <div class="quiz-bas">
+      <h2 class="quiz-question" tabindex="-1" data-focus>${ech(TYPES[q.type].question)}</h2>
+      <ol class="quiz-choix">${q.choix.map((texte, k) => `<li><button type="button" class="choix" data-choix="${k}"><span class="choix-texte">${ech(texte)}</span><kbd aria-hidden="true">${k + 1}</kbd></button></li>`).join('')}</ol>
+      <div class="quiz-suite"></div>
+    </div>
+  </main>`;
+}
+function repondre(k) {
+  if (vue.nom !== 'quiz' || vue.reponse !== null || !vue.questions[vue.i].choix[k]) return;
+  const q = vue.questions[vue.i];
+  const c = carte(q.id);
+  const juste = q.choix[k] === q.bonne;
+  vue.reponse = k;
+  if (juste) vue.bonnes += 1; else vue.ratees.push(q.id);
+  // L'état de chaque réponse est dit par une icône et un mot, pas seulement par la couleur.
+  racine.querySelectorAll('.choix').forEach((b, i) => {
+    b.setAttribute('aria-disabled', 'true');
+    if (q.choix[i] === q.bonne) { b.classList.add('juste'); b.insertAdjacentHTML('beforeend', `<span class="choix-etat">${ICONES.coche}Bonne réponse</span>`); }
+    else if (i === k) { b.classList.add('faux'); b.insertAdjacentHTML('beforeend', `<span class="choix-etat">${ICONES.petiteCroix}Ta réponse</span>`); }
+  });
+  const legende = racine.querySelector('.quiz-legende');
+  legende.textContent = `${c.artiste}, ${c.titre}, ${c.date}`.replaceAll("'", '’');
+  legende.hidden = false;
+  const dernier = vue.i === vue.questions.length - 1;
+  const suite = racine.querySelector('.quiz-suite');
+  suite.innerHTML = `<button type="button" class="principal" data-action="quiz-suivant"><span>${dernier ? 'Voir le résultat' : 'Question suivante'}</span></button>`;
+  suite.querySelector('button').focus({ preventScroll: true });
+  dire(juste ? 'Juste.' : `Ce n'était pas ça. Bonne réponse : ${q.bonne}.`);
+}
+function quizSuivant() {
+  if (vue.nom !== 'quiz' || vue.reponse === null) return;
+  if (vue.i === vue.questions.length - 1) return aller({ nom: 'fin', quiz: true, bonnes: vue.bonnes, total: vue.questions.length, ratees: vue.ratees });
+  vue.i += 1; vue.reponse = null;
+  afficher();
+}
+
+// ---------- Ajouter : chercher, confirmer, c'est sur le mur ----------
+// La recherche répond d'abord avec les fiches enregistrées dans l'app (immédiat, même hors connexion),
+// puis avec le web (Wikidata et Wikipédia) dès qu'il répond. Si le web est injoignable, on le dit et on continue sans.
+let recherche = '';
+let web = { etat: 'inconnu', pour: '', resultats: [], suggestion: null, enCours: false }; // etat : inconnu, direct, coupe
+let controleurWeb = null; let minuterieWeb = null;
+const qDe = (c) => /Q\d+$/.exec(c.source?.url || '')?.[0] || null;
+const rechercheDImages = (c) => `https://www.google.com/search?${new URLSearchParams({ tbm: 'isch', q: `${c.artiste} ${c.titre}`.trim() })}`;
+
+function reprendreLeWeb() { if (web.etat === 'coupe') web.etat = 'inconnu'; }
+window.addEventListener('online', () => { reprendreLeWeb(); if (vue.nom === 'ajouter') { chercherSurInternet(); majResultats(); } });
+
+function chercherSurInternet() {
+  clearTimeout(minuterieWeb);
+  controleurWeb?.abort();
+  const demande = recherche.trim();
+  if (web.etat === 'coupe' || demande.length < 3) { web.enCours = false; return; }
+  if (web.pour === demande) { web.enCours = false; return; }
+  web.enCours = true;
+  minuterieWeb = setTimeout(async () => {
+    const controleur = new AbortController();
+    controleurWeb = controleur;
+    let tropLong = false;
+    const patience = setTimeout(() => { tropLong = true; controleur.abort(); }, PATIENCE_WEB);
+    try {
+      const r = await chercherSurLeWeb(demande, { signal: controleur.signal });
+      if (controleur.signal.aborted) return;
+      web = { etat: 'direct', pour: demande, resultats: r.resultats, suggestion: r.suggestion, enCours: false };
+    } catch {
+      if (controleur.signal.aborted && !tropLong) return; // remplacée par une recherche plus récente
+      web = { etat: 'coupe', pour: '', resultats: [], suggestion: null, enCours: false };
+    } finally { clearTimeout(patience); }
+    if (vue.nom === 'ajouter') majResultats();
+  }, DELAI_WEB);
+}
+
+function resultatsAffiches() {
+  const demande = recherche.trim();
+  const { resultats: locaux, suggestions } = chercher(recherche, CATALOGUE);
+  const direct = web.pour === demande ? web : null;
+  const parQ = new Map((direct?.resultats || []).map((r) => [qDe(r), r]));
+  // Une fiche enregistrée garde sa place, sauf si le web lui apporte l'image qui lui manquait.
+  const fusion = locaux.map((l) => (!l.image && parQ.get(qDe(l))?.image ? parQ.get(qDe(l)) : l));
+  const vus = new Set(locaux.map(qDe));
+  const resultats = [...fusion, ...(direct?.resultats || []).filter((r) => !vus.has(qDe(r)))];
+  if (direct?.suggestion && !suggestions.some((x) => normaliser(x) === normaliser(direct.suggestion))) suggestions.push(direct.suggestion);
+  return { resultats, suggestions, demande };
+}
+function carteDuMur(r) { return toutesLesCartes().find((c) => c.id === r.id || (qDe(c) && qDe(c) === qDe(r))) || null; }
+async function donnerLImage(id, r) {
+  toast('Copie de l\'image…', false);
+  let image;
+  try { image = await lireImage(await telecharger(r.image)); } catch { return toast('L\'image n\'a pas pu être copiée. Réessaie quand la connexion est meilleure.', false); }
+  if (r.imageLibre === false) image.sousDroits = true;
+  const gardee = await garderImageDe(id, image);
+  recherche = '';
+  aller({ nom: 'carte', mode: 'feuilleter', id, face: 'recto' });
+  return toast(gardee ? 'Image ajoutée : l\'œuvre entre dans tes révisions' : 'Image ajoutée pour cette visite, mais il n\'y a plus de place pour la garder.', false);
+}
+function resultatParId(id) { return CATALOGUE.find((x) => x.id === id) || web.resultats.find((x) => x.id === id); }
+
+function listeResultats() {
+  const surLeMur = (r) => Boolean(carteDuMur(r));
+  // Une œuvre déjà sur le mur mais sans image : le résultat sert à lui donner celle trouvée sur le web.
+  const aCompleter = (r) => { const c = carteDuMur(r); return c && !imageDe(c) && estDuWeb(r.image) ? c : null; };
+  const note = (r) => (aCompleter(r) ? 'Déjà sur le mur, sans image : lui donner celle-ci' : surLeMur(r) ? 'Déjà sur le mur' : !r.image ? 'Sans image : avec ta photo' : r.imageLibre === false ? 'Image sous droits, usage personnel' : '');
+  const ligne = (r) => `<li><button type="button" class="resultat" data-resultat="${ech(r.id)}" ${aCompleter(r) ? `data-image-pour="${ech(aCompleter(r).id)}"` : surLeMur(r) ? 'disabled' : ''}>
+      ${r.image ? `<img src="${ech(r.image)}" alt="" loading="lazy">` : `<span class="resultat-vide" aria-hidden="true">${ICONES.image}</span>`}
+      <span class="resultat-texte"><b>${ech(r.artiste || 'Artiste à renseigner')}</b><span>${ech(r.titre)}${r.date && r.date !== 'À renseigner' ? `, ${ech(r.date)}` : ''}</span>
+        ${note(r) ? `<span class="resultat-note">${note(r)}</span>` : ''}</span>
+    </button></li>`;
+  if (!recherche.trim()) {
+    const idees = CATALOGUE.filter((r) => !surLeMur(r)).slice(0, 5);
+    return idees.length ? `<p class="legende">Par exemple</p><ul class="resultats">${idees.map(ligne).join('')}</ul>` : '';
+  }
+  const { resultats, suggestions, demande } = resultatsAffiches();
+  const peutEtre = suggestions.length
+    ? `<p class="peut-etre"><span>Tu cherchais peut-être</span>${suggestions.map((x) => `<button type="button" class="puce" data-suggestion="${ech(x)}">${ech(x)}</button>`).join('')}</p>` : '';
+  const liste = resultats.length ? `<ul class="resultats">${resultats.map(ligne).join('')}</ul>` : '';
+  let etat = '';
+  if (web.enCours) etat = '<p class="legende recherche-etat" data-etat="cherche">Recherche sur le web…</p>';
+  else if (!resultats.length) etat = `<p class="legende resultat-rien">${suggestions.length ? '' : `Rien trouvé pour « ${ech(demande)} »${web.etat === 'coupe' ? ' dans les fiches enregistrées' : ''}. `}Tu peux aussi partir de ta photo, juste en dessous.</p>`;
+  return peutEtre + liste + etat;
+}
+function noteWeb() {
+  if (web.etat === 'coupe') return `Le web ne répond pas d'ici : la recherche se limite aux ${CATALOGUE.length} fiches enregistrées dans l'app. Elle reprendra dès que la connexion revient.`;
+  return 'La recherche interroge Wikidata et Wikipédia en direct. Les fiches trouvées sont à confronter au musée avant de les apprendre.';
+}
+function majResultats() {
+  const liste = document.getElementById('resultats');
+  if (!liste) return;
+  liste.innerHTML = listeResultats();
+  apostrophes(liste);
+  const note = document.getElementById('note-web');
+  note.textContent = noteWeb();
+  note.dataset.web = web.etat;
+  apostrophes(note);
+}
+function vueAjouter() {
+  return `<main class="page">
+    <h1 class="marque">MAYART</h1>
+    <h2 class="page-titre" tabindex="-1" data-focus>Ajouter une œuvre</h2>
+    <label class="champ-recherche">Cherche l'œuvre : l'image et la fiche arrivent toutes seules
+      <input type="search" data-recherche value="${ech(recherche)}" placeholder="Artiste ou titre, même approximatif" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+    <div id="resultats" aria-live="polite">${listeResultats()}</div>
+    <p class="ou"><span>ou</span></p>
+    <label class="secondaire fichier">Partir de ma photo<input type="file" accept="image/*" data-photo class="cache"></label>
+    <p class="legende" id="note-web" data-web="${web.etat}">${noteWeb()}</p>
+  </main>
+  <div class="bas">${navigation('ajouter')}</div>`;
+}
+
+const nombre = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : null; };
+function carteDepuisBrouillon(b, id) {
+  const c = {
+    id, question: b.question, artiste: b.artiste || '', titre: b.titre || '', titreAlt: b.titreAlt, date: b.date || 'À renseigner', technique: b.technique || 'À renseigner',
+    h: nombre(b.h), l: nombre(b.l), lieu: b.lieu || 'À renseigner', forme: b.forme, alt: b.alt || '',
+    image: b.image && !b.image.startsWith('data:') ? b.image : null, ratio: b.ratio || null,
+    source: b.source || null, doutes: b.doutes || {},
+  };
+  if (b.imageLibre === false && estDuWeb(b.image)) c.imageSousDroits = true;
+  if (c.forme === 'tondo' && c.h) { c.diam = c.h; c.l = c.l || c.h; }
+  return c;
+}
+
+// Après une recherche : un seul écran pour confirmer. La fiche complète ne s'ouvre que si on veut la corriger.
+function vueConfirmer() {
+  const b = vue.brouillon;
+  const c = carteDepuisBrouillon(b, 'brouillon');
+  const doutes = Object.values(b.doutes || {});
+  const image = b.image
+    ? `<div class="apercu-recto"><div class="ambiance" style="background-image:url('${ech(b.image)}')"></div><img src="${ech(b.image)}" alt="${ech(b.alt || '')}"></div>`
+    : `<div class="sans-image"><p>Pas d'image trouvée pour cette œuvre. Enregistre-en une depuis le web puis choisis-la ici, maintenant ou plus tard depuis le mur.</p>
+        <a class="secondaire" href="${ech(rechercheDImages(c))}" target="_blank" rel="noopener">Chercher une image sur le web</a>
+        <label class="secondaire fichier">Ajouter ma photo<input type="file" accept="image/*" data-image-brouillon class="cache"></label></div>`;
+  return `<main class="page">
+    <h1 class="marque">MAYART</h1>
+    <h2 class="page-titre" tabindex="-1" data-focus>C'est bien cette œuvre ?</h2>
+    ${image}
+    <div class="confirmer">
+      <p class="artiste">${ech(c.artiste)}</p>
+      <p class="titre">${ech(c.titre)}</p>
+      <dl class="fiche">
+        <div class="fiche-gros"><dt>Date</dt><dd>${ech(c.date)}</dd></div>
+        <div class="fiche-gros"><dt>Dimensions</dt><dd class="mesure">${dimensions(c)}</dd></div>
+        <div class="fiche-rang"><dt>Technique</dt><dd>${ech(c.technique)}</dd></div>
+        <div class="fiche-rang"><dt>Lieu</dt><dd>${ech(c.lieu)}</dd></div>
+      </dl>
+      ${doutes.map((d) => `<p class="doute-note">${ICONES.doute} ${ech(d)}</p>`).join('')}
+      <p class="legende">Fiche remplie depuis <a href="${ech(b.source.url)}" target="_blank" rel="noopener">${ech(b.source.nom)}</a>, pas encore confrontée au musée.${b.imageLibre === false ? ' L\'image vient de Wikipédia et reste sous droits : elle est gardée sur ton téléphone, pour ton usage personnel.' : ''}</p>
+    </div>
+    <button type="button" class="principal" data-action="confirmer-ajout"><span>Ajouter au mur</span></button>
+    <button type="button" class="secondaire" data-action="corriger">Corriger la fiche d'abord</button>
+    <button type="button" class="secondaire secondaire-discret" data-action="annuler-ajout">Revenir à la recherche</button>
+  </main>`;
+}
+
+// Fiche complète : pour partir de sa propre photo (deux champs suffisent) ou corriger une fiche trouvée.
+function vueValidation() {
+  const b = vue.brouillon;
+  const champ = (nom, libelle, attr = '') => `<label>${libelle}<input data-champ="${nom}" value="${ech(typeof b[nom] === 'number' ? fr(b[nom]) : b[nom] ?? '')}" ${attr}>${b.doutes?.[nom] ? `<span class="doute-note">${ICONES.doute} ${ech(b.doutes[nom])}</span>` : ''}</label>`;
+  const img = b.image ? `<div class="apercu-recto"><div class="ambiance" style="background-image:url('${ech(b.image)}')"></div><img src="${ech(b.image)}" alt="" class="${b.forme === 'tondo' ? 'rond' : ''}"></div>` : '';
+  return `<main class="page">
+    <h1 class="marque">MAYART</h1>
+    <h2 class="page-titre" tabindex="-1" data-focus>${b.source ? 'Corriger la fiche' : 'Ta nouvelle œuvre'}</h2>
+    <p class="legende">${b.source ? 'Corrige ce qui doit l\'être : une erreur apprise se paie le jour de l\'écrit.' : 'L\'artiste et le titre suffisent pour commencer. Le reste peut attendre.'}</p>
+    ${img}
+    <form class="formulaire" data-formulaire>
+      ${champ('artiste', 'Artiste', 'required autocomplete="off"')}
+      ${champ('titre', 'Titre', 'required autocomplete="off"')}
+      <details class="plus-details" ${b.source || vue.detailsOuverts ? 'open' : ''}>
+        <summary>Date, technique, dimensions, lieu</summary>
+        ${champ('date', 'Date')}
+        ${champ('technique', 'Technique')}
+        <div class="deux">${champ('h', 'Hauteur (cm)', 'inputmode="decimal"')}${champ('l', 'Largeur (cm)', 'inputmode="decimal"')}</div>
+        ${b.doutes?.dimensions ? `<span class="doute-note">${ICONES.doute} ${ech(b.doutes.dimensions)}</span>` : ''}
+        ${champ('lieu', 'Lieu de conservation')}
+        <label>Question du programme<select data-champ="question">${Object.entries(QUESTIONS).map(([id, nom]) => `<option value="${id}" ${b.question === id ? 'selected' : ''}>${ech(nom)}</option>`).join('')}</select></label>
+        <label class="case"><input type="checkbox" data-champ="tondo" ${b.forme === 'tondo' ? 'checked' : ''}> Œuvre ronde (tondo)</label>
+        <label>Image${b.image ? ' (remplacer)' : ''}<input type="file" accept="image/*" data-image-brouillon></label>
+      </details>
+      <p class="legende" id="erreur-formulaire" role="alert"></p>
+      <button type="submit" class="principal"><span>Ajouter au mur</span></button>
+      <button type="button" class="secondaire secondaire-discret" data-action="annuler-ajout">Abandonner</button>
+    </form>
+  </main>`;
+}
+
+function lireImage(fichier) {
+  return new Promise((resoudre, rejeter) => {
+    const url = URL.createObjectURL(fichier);
+    const image = new Image();
+    image.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(image.width, image.height));
+      const toile = document.createElement('canvas');
+      toile.width = Math.round(image.width * k); toile.height = Math.round(image.height * k);
+      toile.getContext('2d').drawImage(image, 0, 0, toile.width, toile.height);
+      URL.revokeObjectURL(url);
+      resoudre({ src: toile.toDataURL('image/jpeg', 0.82), ratio: toile.width / toile.height });
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); rejeter(new Error('image illisible')); };
+    image.src = url;
+  });
+}
+
+function lireBrouillon() {
+  const b = vue.brouillon;
+  racine.querySelectorAll('[data-champ]').forEach((el) => {
+    if (el.dataset.champ === 'tondo') b.forme = el.checked ? 'tondo' : undefined;
+    else b[el.dataset.champ] = el.value.trim();
+  });
+  vue.detailsOuverts = racine.querySelector('.plus-details')?.open;
+}
+
+// Une image trouvée sur le web est téléchargée dès l'écran de confirmation, pour être gardée sur l'appareil.
+const estDuWeb = (adresse) => /^https?:/.test(adresse || '');
+function preparerImage(b) {
+  if (!estDuWeb(b.image) || b.attente) return;
+  b.attente = telecharger(b.image).then(lireImage).then((image) => { b.locale = image; }).catch(() => {});
+}
+const pause = (ms) => new Promise((resoudre) => { setTimeout(resoudre, ms); });
+
+async function enregistrerBrouillon() {
+  lireBrouillon();
+  const b = vue.brouillon;
+  if (!b.artiste || !b.titre) {
+    const erreur = document.getElementById('erreur-formulaire');
+    if (erreur) erreur.textContent = 'Il manque l\'artiste ou le titre.';
+    return;
+  }
+  if (b.enCours) return;
+  b.enCours = true;
+  if (b.attente && !b.locale) {
+    racine.querySelectorAll('.principal').forEach((bouton) => { bouton.setAttribute('aria-busy', 'true'); bouton.querySelector('span').textContent = 'Ajout en cours…'; });
+    await Promise.race([b.attente, pause(PATIENCE_WEB)]);
+  }
+  const id = b.id || `perso-${Date.now()}`;
+  const nouvelle = carteDepuisBrouillon(b, id);
+  const image = b.image?.startsWith('data:') ? { src: b.image, ratio: b.ratio } : b.locale || null;
+  if (image && nouvelle.imageSousDroits) image.sousDroits = true;
+  donnees.ajoutees.push(nouvelle);
+  donnees.etats[id] = plan.etatNeuf(new Date());
+  ordre.unshift(id);
+  recherche = '';
+  enregistrer(donnees);
+  const gardee = image ? await garderImageDe(id, image) : true;
+  aller({ nom: 'mur' });
+  if (!imageDe(nouvelle)) toast('Œuvre ajoutée. Elle attend son image, en bas du mur.', false);
+  else if (!gardee) toast('Œuvre ajoutée, mais l\'image n\'a pas pu être gardée : il n\'y a plus de place sur cet appareil.', false);
+  else if (estDuWeb(b.image) && !b.locale) toast('Œuvre ajoutée. Son image n\'a pas pu être copiée : elle ne s\'affichera qu\'avec une connexion.', false);
+  else toast('Œuvre ajoutée au mur', false);
+}
+
+// ---------- Événements ----------
+document.addEventListener('click', (ev) => {
+  const onglet = ev.target.closest('.nav a');
+  if (onglet) {
+    ev.preventDefault();
+    adresse(onglet.getAttribute('href'));
+    fermerToast();
+    return selonAdresse();
+  }
+  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag]');
+  if (!el) {
+    // Toucher la fiche, hors lien et bouton, retourne la carte comme toucher l'œuvre.
+    if (ev.target.closest('[data-retour]') && !ev.target.closest('a, button, input')) retourner();
+    return;
+  }
+  if (el.dataset.ouvrir) return ouvrir(el.dataset.ouvrir);
+  if (el.dataset.note) return noter(el.dataset.note);
+  if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
+  if (el.dataset.revision) return reviser(el.dataset.revision);
+  if (el.dataset.choix) return repondre(Number(el.dataset.choix));
+  if (el.dataset.doute) return toast(`À vérifier. ${carte(vue.id).doutes[el.dataset.doute]}`, false);
+  if (el.dataset.retirerTag) return changerTags(retirerTag, el.dataset.retirerTag);
+  if (el.dataset.ajouterTag) return changerTags(ajouterTag, el.dataset.ajouterTag);
+  if (el.dataset.suggestion) {
+    recherche = el.dataset.suggestion;
+    const champ = racine.querySelector('[data-recherche]');
+    champ.value = recherche; chercherSurInternet(); majResultats();
+    return champ.focus();
+  }
+  if (el.dataset.resultat) {
+    const r = resultatParId(el.dataset.resultat);
+    if (!r) return undefined;
+    if (el.dataset.imagePour) return donnerLImage(el.dataset.imagePour, r);
+    const brouillon = { ...r, doutes: { ...r.doutes } };
+    preparerImage(brouillon);
+    return aller({ nom: 'confirmer', brouillon });
+  }
+  const actions = {
+    seance: () => demarrerSeance(),
+    melanger: () => { ordre = melanger(ordre); afficher(); dire('Œuvres mélangées'); },
+    retourner,
+    fermer: () => { fermerToast(); aller({ nom: 'mur' }); },
+    mur: () => aller({ nom: 'mur' }),
+    revisions: () => aller({ nom: 'revisions' }),
+    plein: pleinEcran,
+    loupe,
+    'fermer-plein': fermerPlein,
+    annuler,
+    precedente: () => deplacer(-1),
+    suivante: () => deplacer(1),
+    tags: () => { feuilleTags(); document.getElementById('titre-feuille').focus(); },
+    'choisir-tag': feuilleChoixTag,
+    'fermer-feuille': fermerFeuille,
+    quiz: demarrerQuiz,
+    'quiz-suivant': quizSuivant,
+    'reviser-ratees': () => demarrerSeanceLibre(vue.ratees),
+    'confirmer-ajout': enregistrerBrouillon,
+    corriger: () => aller({ nom: 'validation', brouillon: vue.brouillon }),
+    'annuler-ajout': () => aller({ nom: 'ajouter' }),
+    exporter: async () => {
+      const retour = document.getElementById('retour-reglages');
+      const texte = JSON.stringify({ format: 'mayart-export', version: 1, date: new Date().toISOString(), cartes: toutesLesCartes(), ...donnees }, null, 1);
+      try { await navigator.clipboard.writeText(texte); retour.textContent = `Export copié (${Math.round(texte.length / 1024)} Ko). Colle-le dans une note ou un fichier.`; } catch { retour.textContent = 'La copie a été refusée par le navigateur.'; }
+    },
+    reinitialiser: () => {
+      donnees = reinitialiser(); plan = creerPlanificateur(donnees.reglages); cacheTags.clear();
+      for (const id of Object.keys(imagesDeSession)) delete imagesDeSession[id];
+      if (baseImages) viderImages().catch(() => {});
+      ordre = melanger(toutesLesCartes().map((c) => c.id)); vue.reglagesOuverts = true;
+      afficher();
+      document.getElementById('retour-reglages').textContent = 'Démonstration remise à zéro.';
+    },
+  };
+  actions[el.dataset.action]?.();
+});
+
+document.addEventListener('change', async (ev) => {
+  const el = ev.target;
+  if (el.dataset.reglage) {
+    const cle = el.dataset.reglage;
+    donnees.reglages[cle] = cle === 'examen' ? el.value : cle === 'retention' ? parseFloat(el.value) : Math.max(0, Math.min(50, parseInt(el.value, 10) || 0));
+    plan = creerPlanificateur(donnees.reglages);
+    enregistrer(donnees);
+    vue.reglagesOuverts = true;
+    return afficher();
+  }
+  if (el.dataset.image && el.files[0]) {
+    let image;
+    try { image = await lireImage(el.files[0]); } catch { return toast('Cette image n\'a pas pu être lue', false); }
+    const gardee = await garderImageDe(el.dataset.image, image);
+    aller({ nom: 'carte', mode: 'feuilleter', id: el.dataset.image, face: 'recto' });
+    toast(gardee ? 'Image ajoutée : l\'œuvre entre dans tes révisions' : 'Image ajoutée pour cette visite, mais il n\'y a plus de place pour la garder.', false);
+    return;
+  }
+  if ('photo' in el.dataset && el.files[0]) {
+    try {
+      const i = await lireImage(el.files[0]);
+      aller({ nom: 'validation', brouillon: { question: filtre === 'figurations' ? 'figurations' : 'autoportrait', doutes: {}, image: i.src, ratio: i.ratio } });
+    } catch { toast('Cette image n\'a pas pu être lue', false); }
+    return;
+  }
+  if ('imageBrouillon' in el.dataset && el.files[0]) {
+    lireBrouillon();
+    try { const i = await lireImage(el.files[0]); Object.assign(vue.brouillon, { image: i.src, ratio: i.ratio, imageLibre: undefined, attente: null, locale: null }); afficher(); } catch { toast('Cette image n\'a pas pu être lue', false); }
+    return;
+  }
+  if (el.dataset.champ === 'tondo') { lireBrouillon(); afficher(); }
+});
+
+document.addEventListener('input', (ev) => {
+  if ('recherche' in ev.target.dataset) { recherche = ev.target.value; chercherSurInternet(); majResultats(); }
+  if ('tagRecherche' in ev.target.dataset) {
+    rechercheTag = ev.target.value;
+    const liste = document.getElementById('tags-a-choisir');
+    liste.innerHTML = listeTagsAChoisir();
+    apostrophes(liste);
+  }
+});
+
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if ('formulaire' in ev.target.dataset) return enregistrerBrouillon();
+  if ('formTag' in ev.target.dataset) {
+    const champ = ev.target.querySelector('input');
+    if (nettoyerTag(champ.value)) changerTags(ajouterTag, champ.value);
+    document.getElementById('nouveau-tag')?.focus();
+  }
+  // Entrée dans « Réviser par tag » : le tag tapé, s'il existe, sinon le premier proposé.
+  if ('formChoixTag' in ev.target.dataset) {
+    const cle = normaliser(rechercheTag);
+    const tags = tousLesTags().map(([t]) => t).filter((t) => normaliser(t).includes(cle));
+    const choisi = tags.find((t) => normaliser(t) === cle) || (cle && tags[0]);
+    if (choisi) reviser(`tag:${choisi}`);
+  }
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (document.querySelector('.plein')) return fermerPlein();
+    if (document.querySelector('.feuille')) return fermerFeuille();
+    if (vue.nom === 'carte') return aller({ nom: 'mur' });
+    if (vue.nom === 'quiz') return aller({ nom: 'revisions' });
+  }
+  if (ev.target.matches('input, select, textarea') || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (document.querySelector('.feuille, .plein')) return;
+  if (vue.nom === 'quiz') {
+    if ('1234'.includes(ev.key)) return repondre(Number(ev.key) - 1);
+    if (ev.key === 'Enter' && !ev.target.closest('button, a')) return quizSuivant();
+    return;
+  }
+  if (vue.nom !== 'carte') return;
+  if (ev.key === ' ') {
+    // Sur un bouton, Espace garde son rôle habituel (le recto est lui-même un bouton).
+    if (ev.target.closest('button, a, summary')) return;
+    ev.preventDefault(); return retourner();
+  }
+  if (vue.face === 'verso' && vue.mode === 'seance' && '1234'.includes(ev.key)) return noter(['revoir', 'difficile', 'su', 'facile'][Number(ev.key) - 1]);
+  if (vue.mode === 'feuilleter' && ev.key === 'ArrowRight') return deplacer(1);
+  if (vue.mode === 'feuilleter' && ev.key === 'ArrowLeft') return deplacer(-1);
+  if (ev.key === 'z' && derniereNote) annuler();
+});
+
+// Glissement : la carte suit le doigt et s'incline, au recto comme au verso. En séance il note
+// (à gauche « À revoir », à droite « Su ») ; en mode Feuilleter il change d'œuvre.
+// Il ne part jamais des bords de l'écran, réservés aux gestes du téléphone.
+let geste = null;
+const BORD = 28; const SEUIL = 72;
+document.addEventListener('pointerdown', (ev) => {
+  const zone = ev.target.closest('[data-glisser]');
+  if (!zone || vue.nom !== 'carte' || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+  if (ev.clientX < BORD || ev.clientX > window.innerWidth - BORD) return;
+  geste = { x: ev.clientX, y: ev.clientY, zone, note: vue.mode === 'seance', actif: false, tampon: zone.querySelector('.tampon') };
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!geste) return;
+  const dx = ev.clientX - geste.x; const dy = ev.clientY - geste.y;
+  if (!geste.actif) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { geste = null; return; }
+    if (Math.abs(dx) < 12) return;
+    geste.actif = true;
+    geste.zone.style.transition = 'none';
+  }
+  geste.zone.style.transform = `translateX(${dx}px) rotate(${dx / 26}deg)`;
+  if (geste.note) {
+    const cible = Math.abs(dx) > SEUIL ? (dx < 0 ? 'revoir' : 'su') : null;
+    racine.querySelectorAll('.note').forEach((b) => b.classList.toggle('visee', b.dataset.note === cible));
+    if (geste.tampon) {
+      geste.tampon.textContent = dx < 0 ? LIBELLES.revoir : LIBELLES.su;
+      geste.tampon.dataset.note = dx < 0 ? 'revoir' : 'su';
+      geste.tampon.style.opacity = String(Math.min(1, Math.abs(dx) / SEUIL));
+    }
+  }
+});
+function finDeGeste(ev) {
+  if (!geste) return;
+  const dx = ev.clientX - geste.x; const g = geste; geste = null;
+  racine.querySelectorAll('.note.visee').forEach((b) => b.classList.remove('visee'));
+  const valide = g.actif && ev.type !== 'pointercancel' && Math.abs(dx) > SEUIL;
+  if (g.actif && ev.pointerType === 'mouse') {
+    // À la souris, un clic suit le relâchement : il ne doit pas retourner la carte.
+    const avaler = (e) => { e.stopPropagation(); e.preventDefault(); };
+    window.addEventListener('click', avaler, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', avaler, { capture: true }), 50);
+  }
+  if (!valide) {
+    g.zone.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1)';
+    g.zone.style.transform = '';
+    if (g.tampon) g.tampon.style.opacity = '0';
+    return;
+  }
+  if (g.note) noter(dx < 0 ? 'revoir' : 'su'); else deplacer(dx < 0 ? 1 : -1);
+}
+document.addEventListener('pointerup', finDeGeste);
+document.addEventListener('pointercancel', finDeGeste);
+
+// Filet de sécurité : juste après un glissement rapide, Chrome n'émet pas le clic du toucher suivant.
+// Un toucher net sur un bouton doit toujours agir : si aucun clic ne suit, on le déclenche, une seule fois.
+let toucher = null; let secours = null; let clicDeSecours = false; let ignorerClicJusqua = 0; let ignorerSur = null;
+document.addEventListener('pointerdown', (ev) => {
+  const el = ev.pointerType === 'touch' && ev.target.closest('button, a, summary, label');
+  toucher = el ? { x: ev.clientX, y: ev.clientY, t: ev.timeStamp, el } : null;
+});
+document.addEventListener('pointerup', (ev) => {
+  const d = toucher; toucher = null;
+  if (!d || ev.timeStamp - d.t > 500 || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 10 || !d.el.contains(ev.target)) return;
+  clearTimeout(secours);
+  secours = setTimeout(() => {
+    if (!d.el.isConnected || d.el.disabled) return;
+    ignorerClicJusqua = performance.now() + 400; ignorerSur = d.el;
+    clicDeSecours = true; d.el.click(); clicDeSecours = false;
+  }, 80);
+});
+window.addEventListener('click', (ev) => {
+  if (clicDeSecours) return;
+  clearTimeout(secours);
+  if (performance.now() < ignorerClicJusqua && ignorerSur?.contains(ev.target)) { ev.stopPropagation(); ev.preventDefault(); }
+}, true);
+
+// ---------- Routage : #mur, #revisions, #ajouter ----------
+function selonAdresse() {
+  const nom = location.hash.replace('#', '');
+  if (['revisions', 'ajouter'].includes(nom)) aller({ nom }); else aller({ nom: 'mur' });
+}
+window.addEventListener('hashchange', selonAdresse);
+Promise.race([chargerImages().catch(() => {}), pause(300)]).then(selonAdresse);
+
+// Hors connexion : un service worker garde l'app et ses images sur l'appareil. Seulement sur un vrai site
+// (pas dans un fichier ouvert à la main, ni dans une page d'essai qui l'interdit).
+try {
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+} catch { /* le navigateur refuse : l'app marche quand même, avec le réseau */ }

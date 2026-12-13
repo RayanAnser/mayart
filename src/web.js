@@ -1,0 +1,165 @@
+// Recherche d'œuvres sur le web : Wikidata pour la fiche, Wikimedia Commons puis Wikipédia pour l'image.
+// Sans clé ni serveur : tout part du téléphone. Les fonctions du haut sont pures (testées sans réseau),
+// celles du bas parlent au réseau.
+//
+// Images : une œuvre du domaine public vient de Commons (libre). Une œuvre encore sous droits n'a souvent
+// qu'une vignette sur Wikipédia ; elle est proposée pour un usage personnel de révision et marquée comme telle.
+
+const ENTITE = 'http://www.wikidata.org/entity/';
+// Peinture, photographie, dessin, estampe, sculpture, œuvre d'art (classe générale).
+const TYPES_D_OEUVRE = ['Q3305213', 'Q125191', 'Q93184', 'Q11060274', 'Q860861', 'Q838948'];
+export const FILTRE_OEUVRES = `haswbstatement:${TYPES_D_OEUVRE.map((q) => `P31=${q}`).join('|')}`;
+const EN_CM = { Q174728: 1, Q11573: 100, Q174789: 0.1, Q218593: 2.54 }; // cm, m, mm, pouce
+const TECHNIQUES = [
+  [/huile/, 'Huile'], [/acrylique/, 'Acrylique'], [/tempera/, 'Tempera'], [/pastel/, 'Pastel'], [/aquarelle/, 'Aquarelle'],
+  [/gouache/, 'Gouache'], [/encre/, 'Encre'], [/fusain/, 'Fusain'], [/sérigraphie/, 'Sérigraphie'], [/épreuve|tirage/, 'Tirage'],
+];
+
+const majuscule = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+// Les déclarations utiles d'une propriété : jamais les « obsolètes », les « préférées » d'abord si elles existent.
+function declarations(entite, propriete) {
+  const toutes = (entite.claims?.[propriete] || []).filter((d) => d.rank !== 'deprecated' && d.mainsnak?.snaktype === 'value');
+  const preferees = toutes.filter((d) => d.rank === 'preferred');
+  return (preferees.length ? preferees : toutes).map((d) => d.mainsnak.datavalue.value);
+}
+const distincts = (liste) => [...new Set(liste)];
+
+export function identifiantsLies(entite) {
+  return distincts(['P170', 'P195', 'P186'].flatMap((p) => declarations(entite, p).map((v) => v.id)).filter(Boolean));
+}
+
+function dateLisible(entite, doutes) {
+  const dates = declarations(entite, 'P571').map((v) => {
+    const an = Number(/^[+-](\d+)/.exec(v.time)?.[1]);
+    if (v.precision >= 9) return { texte: String(an), precise: true };
+    if (v.precision === 8) return { texte: `années ${Math.floor(an / 10) * 10}`, precise: false };
+    return { texte: 'À renseigner', precise: false };
+  });
+  const textes = distincts(dates.map((d) => d.texte));
+  if (!textes.length) return 'À renseigner';
+  if (textes.length > 1) doutes.date = `Wikidata donne plusieurs dates : ${textes.join(', ')}.`;
+  else if (!dates[0].precise) doutes.date = textes[0] === 'À renseigner' ? 'Wikidata ne donne que le siècle.' : 'Wikidata ne donne pas l\'année exacte.';
+  return textes[0];
+}
+
+function mesure(entite, propriete) {
+  return distincts(declarations(entite, propriete).map((v) => {
+    const facteur = EN_CM[String(v.unit).replace(ENTITE, '')];
+    return facteur ? Math.round(Math.abs(Number(v.amount)) * facteur * 10) / 10 : null;
+  }).filter(Boolean));
+}
+
+export function techniqueLisible(materiaux, doutes) {
+  if (!materiaux.length) return 'À renseigner';
+  const techniques = []; const supports = [];
+  for (const m of materiaux) {
+    const connue = TECHNIQUES.find(([motif]) => motif.test(m.toLowerCase()));
+    if (connue) techniques.push(connue[1]); else supports.push(m);
+  }
+  if (techniques.length === 1 && supports.length === 1) return `${techniques[0]} sur ${supports[0]}`;
+  if (techniques.length === 1 && !supports.length) return techniques[0];
+  doutes.technique = `Wikidata liste « ${materiaux.join(', ')} » sans dire comment ils s'assemblent.`;
+  return majuscule([...distincts(techniques), ...supports].join(', ').toLowerCase());
+}
+
+// Une entité Wikidata devient une fiche Mayart. Tout ce qui est incertain est signalé dans `doutes`, jamais deviné.
+export function ficheDepuisEntite(entite, libelles = {}) {
+  const nom = (id) => libelles[id] || null;
+  const doutes = {};
+  const titre = entite.labels?.fr?.value || entite.labels?.en?.value || '';
+  if (!entite.labels?.fr && entite.labels?.en) doutes.titre = 'Titre repris de l\'anglais : Wikidata n\'a pas de titre français.';
+  const artistes = declarations(entite, 'P170').map((v) => nom(v.id)).filter(Boolean);
+  const date = dateLisible(entite, doutes);
+  const hauteurs = mesure(entite, 'P2048'); const largeurs = mesure(entite, 'P2049');
+  if (hauteurs.length > 1 || largeurs.length > 1) doutes.dimensions = `Wikidata donne plusieurs mesures : hauteur ${hauteurs.join(' ou ')} cm, largeur ${largeurs.join(' ou ')} cm.`;
+  const technique = techniqueLisible(declarations(entite, 'P186').map((v) => nom(v.id)).filter(Boolean), doutes);
+  const lieux = declarations(entite, 'P195').map((v) => nom(v.id)).filter(Boolean);
+  const an = Number(/\d{4}/.exec(date)?.[0]);
+  return {
+    id: `wd-${entite.id}`, question: an >= 1960 ? 'figurations' : 'autoportrait',
+    artiste: artistes.join(', '), titre, date, technique,
+    h: hauteurs[0] ?? null, l: largeurs[0] ?? null, lieu: lieux[0] ? majuscule(lieux[0]) : 'À renseigner',
+    image: null, ratio: null, alt: '',
+    source: { nom: 'Wikidata', url: `https://www.wikidata.org/wiki/${entite.id}`, verifiee: false },
+    doutes,
+    fichier: declarations(entite, 'P18')[0] || null,
+    pages: { fr: entite.sitelinks?.frwiki?.title || null, en: entite.sitelinks?.enwiki?.title || null },
+  };
+}
+
+// ---------- Réseau ----------
+const WIKIDATA = 'https://www.wikidata.org/w/api.php';
+const wikipedia = (langue) => `https://${langue}.wikipedia.org/w/api.php`;
+// `ctx` = { signal, appel } : `appel` vaut fetch, ou un faux réseau dans les tests.
+async function api(base, parametres, ctx) {
+  const reponse = await ctx.appel(`${base}?${new URLSearchParams({ format: 'json', origin: '*', ...parametres })}`, { signal: ctx.signal, credentials: 'omit' });
+  if (!reponse.ok) throw new Error(`réponse ${reponse.status}`);
+  return reponse.json();
+}
+
+async function trouver(requete, ctx) {
+  const r = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `${requete} ${FILTRE_OEUVRES}`, srlimit: '10', srprop: '' }, ctx);
+  return (r.query?.search || []).map((s) => s.title);
+}
+// Wikipédia sait corriger une faute de frappe (« rembrant » donne « rembrandt ») : on lui demande son avis.
+async function correction(requete, ctx) {
+  const r = await api(wikipedia('fr'), { action: 'query', list: 'search', srsearch: requete, srlimit: '1', srinfo: 'suggestion', srprop: '' }, ctx);
+  const propose = r.query?.searchinfo?.suggestion;
+  return propose && propose.toLowerCase() !== requete.toLowerCase() ? propose : null;
+}
+
+async function vignettes(base, titres, ctx) {
+  if (!titres.length) return {};
+  const r = await api(base, { action: 'query', titles: titres.join('|'), prop: 'pageimages', piprop: 'thumbnail', pithumbsize: '640', pilicense: 'any', pilimit: '50' }, ctx);
+  const retrouve = Object.fromEntries((r.query?.normalized || []).map((n) => [n.to, n.from]));
+  const images = {};
+  for (const page of Object.values(r.query?.pages || {})) {
+    if (page.thumbnail) images[retrouve[page.title] || page.title] = { src: page.thumbnail.source, ratio: page.thumbnail.width / page.thumbnail.height };
+  }
+  return images;
+}
+
+// Renvoie { resultats, suggestion }. Chaque résultat est une fiche prête à confirmer, avec `image` (adresse web),
+// `ratio`, et `imageLibre` (false : vignette d'une œuvre encore sous droits, pour usage personnel).
+// `suggestion` n'est renseignée que si la demande telle quelle ne donnait presque rien et que la version corrigée
+// donne des œuvres : ses résultats passent alors devant.
+export async function chercherSurLeWeb(requete, { signal, appel = (adresse, options) => fetch(adresse, options) } = {}) {
+  const ctx = { signal, appel };
+  const demande = requete.trim();
+  let [ids, propose] = await Promise.all([trouver(demande, ctx), correction(demande, ctx).catch(() => null)]);
+  let suggestion = null;
+  if (propose && ids.length < 3) {
+    const corriges = await trouver(propose, ctx);
+    if (corriges.length) { suggestion = propose; ids = distincts([...corriges, ...ids]).slice(0, 12); }
+  }
+  if (!ids.length) return { resultats: [], suggestion };
+
+  const { entities: entites = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims|sitelinks', languages: 'fr|en', sitefilter: 'frwiki|enwiki' }, ctx);
+  const lies = distincts(Object.values(entites).flatMap(identifiantsLies)).slice(0, 50);
+  const libelles = {};
+  if (lies.length) {
+    const r = await api(WIKIDATA, { action: 'wbgetentities', ids: lies.join('|'), props: 'labels', languages: 'fr|en' }, ctx);
+    for (const e of Object.values(r.entities || {})) libelles[e.id] = e.labels?.fr?.value || e.labels?.en?.value;
+  }
+  const fiches = ids.map((id) => entites[id]).filter((e) => e && !('missing' in e)).map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
+  const q = (f) => f.source.url.split('/').pop();
+
+  // Image libre d'abord (celle que Wikidata désigne) ; à défaut, la vignette de la page Wikipédia de l'œuvre.
+  const libres = await vignettes(WIKIDATA, fiches.filter((f) => f.fichier).map(q), ctx).catch(() => ({}));
+  const sans = fiches.filter((f) => !libres[q(f)]);
+  const [enFrancais, enAnglais] = await Promise.all(['fr', 'en'].map((langue) => vignettes(wikipedia(langue), sans.map((f) => f.pages[langue]).filter(Boolean), ctx).catch(() => ({}))));
+  for (const f of fiches) {
+    const libre = libres[q(f)];
+    const image = libre || enFrancais[f.pages.fr] || enAnglais[f.pages.en];
+    if (image) Object.assign(f, { image: image.src, ratio: image.ratio, imageLibre: Boolean(libre) });
+    delete f.fichier; delete f.pages;
+  }
+  return { resultats: fiches, suggestion };
+}
+
+// Télécharge l'image choisie pour la garder sur le téléphone (révision hors connexion).
+export async function telecharger(adresse, signal) {
+  const reponse = await fetch(adresse, { signal, credentials: 'omit' });
+  if (!reponse.ok) throw new Error(`image ${reponse.status}`);
+  return reponse.blob();
+}
