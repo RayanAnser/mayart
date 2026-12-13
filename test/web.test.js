@@ -82,7 +82,7 @@ test('la recherche est limitée aux œuvres d\'art', () => {
 
 // ---------- Recherche complète, avec un faux réseau qui répond comme les API de Wikimedia ----------
 const HOCKNEY = { id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [objet('Q159907')], P571: [date(1967)], P186: [objet('Q207849'), objet('Q12321255')], P195: [objet('Q430682')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } };
-function fauxReseau({ recherches, suggestion = null }) {
+function fauxReseau({ recherches, suggestion = null, totaux = {} }) {
   const appels = [];
   const appel = async (adresse) => {
     const u = new URL(adresse); const p = u.searchParams; appels.push(adresse);
@@ -91,7 +91,8 @@ function fauxReseau({ recherches, suggestion = null }) {
     if (p.get('list') === 'search' && u.host === 'fr.wikipedia.org') corps = { query: { searchinfo: suggestion ? { suggestion } : {} } };
     else if (p.get('list') === 'search') {
       assert.ok(p.get('srsearch').endsWith(FILTRE_OEUVRES));
-      corps = { query: { search: (recherches[p.get('srsearch').replace(` ${FILTRE_OEUVRES}`, '')] || []).map((title) => ({ title })) } };
+      const trouves = recherches[p.get('srsearch').replace(` ${FILTRE_OEUVRES}`, '')] || [];
+      corps = { query: { searchinfo: { totalhits: totaux[p.get('srsearch').replace(` ${FILTRE_OEUVRES}`, '')] ?? trouves.length }, search: trouves.map((title) => ({ title })) } };
     } else if (p.get('action') === 'wbgetentities' && p.get('props') === 'labels') {
       corps = { entities: Object.fromEntries(p.get('ids').split('|').map((id) => [id, { id, labels: LIBELLES[id] ? { fr: { value: LIBELLES[id] } } : {} }])) };
     } else if (p.get('action') === 'wbgetentities') {
@@ -120,18 +121,22 @@ test('une recherche donne des fiches avec leur image : libre si Wikidata en dés
   assert.ok(!('fichier' in resultats[0]) && !('pages' in resultats[0]));
 });
 
-test('une faute de frappe : la version corrigée est cherchée et ses résultats passent devant', async () => {
-  const { appel } = fauxReseau({ recherches: { rembrant: [], rembrandt: ['Q3630743'] }, suggestion: 'rembrandt' });
+test('une faute de frappe : la version corrigée donne nettement plus d\'œuvres, ses résultats passent devant', async () => {
+  const { appel } = fauxReseau({ recherches: { rembrant: ['Q673984'], rembrandt: ['Q3630743'] }, totaux: { rembrant: 3, rembrandt: 4200 }, suggestion: 'rembrandt' });
   const r = await chercherSurLeWeb('rembrant', { appel });
   assert.equal(r.suggestion, 'rembrandt');
-  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q3630743']);
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q3630743', 'wd-Q673984']);
 });
 
-test('une correction douteuse est ignorée quand la demande donne déjà des œuvres, ou quand elle ne donne rien', async () => {
-  const assez = fauxReseau({ recherches: { 'hockney splash': ['Q673984', 'Q3630743', 'Q1'], 'hockey splash': ['Q2'] }, suggestion: 'hockey splash' });
-  const r = await chercherSurLeWeb('hockney splash', { appel: assez.appel });
+test('une correction qui n\'apporte pas nettement plus d\'œuvres est ignorée', async () => {
+  const sansRien = fauxReseau({ recherches: { 'hockney bigger splash': ['Q673984'] }, suggestion: 'hockey bigger splash' });
+  const r = await chercherSurLeWeb('hockney bigger splash', { appel: sansRien.appel });
   assert.equal(r.suggestion, null);
-  assert.equal(r.resultats[0].id, 'wd-Q673984');
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984']);
+  const guereMieux = fauxReseau({ recherches: { 'hockney splash': ['Q673984'], 'hockey splash': ['Q3630743'] }, totaux: { 'hockney splash': 4, 'hockey splash': 6 }, suggestion: 'hockey splash' });
+  const s = await chercherSurLeWeb('hockney splash', { appel: guereMieux.appel });
+  assert.equal(s.suggestion, null);
+  assert.deepEqual(s.resultats.map((f) => f.id), ['wd-Q673984']);
   const rien = fauxReseau({ recherches: {}, suggestion: 'autre chose' });
   assert.deepEqual(await chercherSurLeWeb('zzzz', { appel: rien.appel }), { resultats: [], suggestion: null });
 });

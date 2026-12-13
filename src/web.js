@@ -88,6 +88,7 @@ export function ficheDepuisEntite(entite, libelles = {}) {
 }
 
 // ---------- Réseau ----------
+const NETTEMENT_PLUS = 5;
 const WIKIDATA = 'https://www.wikidata.org/w/api.php';
 const wikipedia = (langue) => `https://${langue}.wikipedia.org/w/api.php`;
 // `ctx` = { signal, appel } : `appel` vaut fetch, ou un faux réseau dans les tests.
@@ -99,7 +100,8 @@ async function api(base, parametres, ctx) {
 
 async function trouver(requete, ctx) {
   const r = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `${requete} ${FILTRE_OEUVRES}`, srlimit: '10', srprop: '' }, ctx);
-  return (r.query?.search || []).map((s) => s.title);
+  const ids = (r.query?.search || []).map((s) => s.title);
+  return { ids, total: r.query?.searchinfo?.totalhits ?? ids.length };
 }
 // Wikipédia sait corriger une faute de frappe (« rembrant » donne « rembrandt ») : on lui demande son avis.
 async function correction(requete, ctx) {
@@ -121,16 +123,18 @@ async function vignettes(base, titres, ctx) {
 
 // Renvoie { resultats, suggestion }. Chaque résultat est une fiche prête à confirmer, avec `image` (adresse web),
 // `ratio`, et `imageLibre` (false : vignette d'une œuvre encore sous droits, pour usage personnel).
-// `suggestion` n'est renseignée que si la demande telle quelle ne donnait presque rien et que la version corrigée
-// donne des œuvres : ses résultats passent alors devant.
+// Faute de frappe : si la version corrigée par Wikipédia donne nettement plus d'œuvres que la demande telle
+// quelle (« rembrant » : 3 œuvres, « rembrandt » : des milliers), ses résultats passent devant et `suggestion`
+// la nomme. Sinon la correction est ignorée (« hockney bigger splash » corrigé en « hockey… » ne donne rien).
 export async function chercherSurLeWeb(requete, { signal, appel = (adresse, options) => fetch(adresse, options) } = {}) {
   const ctx = { signal, appel };
   const demande = requete.trim();
-  let [ids, propose] = await Promise.all([trouver(demande, ctx), correction(demande, ctx).catch(() => null)]);
+  const [tels, propose] = await Promise.all([trouver(demande, ctx), correction(demande, ctx).catch(() => null)]);
+  let { ids } = tels;
   let suggestion = null;
-  if (propose && ids.length < 3) {
+  if (propose) {
     const corriges = await trouver(propose, ctx);
-    if (corriges.length) { suggestion = propose; ids = distincts([...corriges, ...ids]).slice(0, 12); }
+    if (corriges.total > tels.total * NETTEMENT_PLUS) { suggestion = propose; ids = distincts([...corriges.ids, ...ids]).slice(0, 12); }
   }
   if (!ids.length) return { resultats: [], suggestion };
 

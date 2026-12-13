@@ -337,7 +337,7 @@ if (veut('web')) {
       if (lent) await new Promise((r) => setTimeout(r, lent));
       if (u.host === 'upload.wikimedia.org') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'image/png', path: '/tmp/shots/photo-test.png' });
       if (q.get('list') === 'search' && u.host === 'fr.wikipedia.org') return json({ query: { searchinfo: q.get('srsearch') === 'rembrant' ? { suggestion: 'rembrandt' } : {} } });
-      if (q.get('list') === 'search') return json({ query: { search: (RECHERCHES[q.get('srsearch').split(' haswbstatement')[0]] || []).map((title) => ({ title })) } });
+      if (q.get('list') === 'search') { const trouves = RECHERCHES[q.get('srsearch').split(' haswbstatement')[0]] || []; return json({ query: { searchinfo: { totalhits: trouves.length }, search: trouves.map((title) => ({ title })) } }); }
       if (q.get('action') === 'wbgetentities' && q.get('props') === 'labels') return json({ entities: Object.fromEntries(q.get('ids').split('|').map((id) => [id, { id, labels: { fr: { value: LIB[id] } } }])) });
       if (q.get('action') === 'wbgetentities') return json({ entities: Object.fromEntries(q.get('ids').split('|').map((id) => [id, ENT[id] || { id, missing: '' }])) });
       if (q.get('prop') === 'pageimages' && u.host === 'www.wikidata.org') return json({ query: { pages: Object.fromEntries(q.get('titles').split('|').map((t, i) => [i, { title: t, thumbnail: { source: `https://upload.wikimedia.org/libre-${t}.png`, width: 10, height: 14 } }])) } });
