@@ -150,6 +150,23 @@ function aller(nouvelle) {
   afficher();
 }
 
+// ---------- Installation sur l'écran d'accueil ----------
+// Chrome (Android, ordinateur) prévient quand l'app est installable : on garde son invitation pour un bouton.
+// Safari sur iPhone n'a pas d'invitation : on explique le geste à faire.
+let invitation = null;
+const estInstallee = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const estIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); invitation = ev; if (vue.nom === 'mur') afficher(); });
+window.addEventListener('appinstalled', () => { invitation = null; if (vue.nom === 'mur') afficher(); });
+function bandeauInstallation() {
+  if (estInstallee() || donnees.reglages.installationMasquee || !(invitation || estIOS())) return '';
+  return `<section class="installer" aria-label="Installer Mayart">
+      ${invitation ? '<button type="button" class="principal" data-action="installer"><span>Installer Mayart sur ce téléphone</span></button>'
+    : '<p><b>Installer Mayart :</b> dans Safari, touche le bouton Partager, puis « Sur l\'écran d\'accueil ».</p>'}
+      <button type="button" class="secondaire secondaire-discret" data-action="masquer-installation">Plus tard</button>
+    </section>`;
+}
+
 // ---------- Mur d'œuvres ----------
 function vueMur() {
   const file = fileDuJour();
@@ -194,6 +211,7 @@ function vueMur() {
     </header>
     <div class="puces" role="group" aria-label="Filtrer par question du programme">${puce('tout', 'Tout')}${puce('autoportrait', 'Autoportrait')}${puce('figurations', 'Figurations')}</div>
     ${info}
+    ${bandeauInstallation()}
     ${cartes.length ? `<div class="grille">${tuiles}</div>` : ''}
     ${sansImage}
   </main>
@@ -976,6 +994,8 @@ document.addEventListener('click', (ev) => {
   const actions = {
     seance: () => demarrerSeance(),
     melanger: () => { ordre = melanger(ordre); afficher(); dire('Œuvres mélangées'); },
+    installer: async () => { const i = invitation; invitation = null; await i?.prompt(); afficher(); },
+    'masquer-installation': () => { donnees.reglages.installationMasquee = true; enregistrer(donnees); afficher(); },
     retourner,
     fermer: () => { fermerToast(); aller({ nom: 'mur' }); },
     mur: () => aller({ nom: 'mur' }),
