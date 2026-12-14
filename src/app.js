@@ -127,6 +127,7 @@ const PIMENT = '<svg class="piment" viewBox="0 0 24 24" aria-hidden="true"><path
 const VERRE = '<svg class="verre" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12l-1.6 17.2a1 1 0 0 1-1 .8H8.6a1 1 0 0 1-1-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7 9.5h10l-1.1 10.3H8.1z" fill="#B9CC6A"/><ellipse cx="12" cy="13.5" rx="1.6" ry="3.4" fill="#5E7A22" transform="rotate(-20 12 13.5)"/></svg>';
 const ICONES = {
   croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
+  appareil: trait(22, 'M3 7.5A1.5 1.5 0 0 1 4.5 6h2.7l1.6-2.2h4.4L14.8 6h2.7A1.5 1.5 0 0 1 19 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 16.5zM11 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z'),
   melange: trait(22, 'M2 6h4l8 10h5M2 16h4l2.5-3.1M12.5 8.1L14 6h5M16.5 3.5L19 6l-2.5 2.5M16.5 13.5L19 16l-2.5 2.5', 1.6),
   corbeille: trait(20, 'M3.5 5.5h13M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5'),
   petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
@@ -868,7 +869,7 @@ function listeResultats() {
   const liste = resultats.length ? `<ul class="resultats">${resultats.map(ligne).join('')}</ul>` : '';
   let etat = '';
   if (web.enCours) etat = '<p class="legende recherche-etat" data-etat="cherche">Recherche sur le web…</p>';
-  else if (!resultats.length) etat = `<p class="legende resultat-rien">${suggestions.length ? '' : `Rien trouvé pour « ${ech(demande)} »${web.etat === 'coupe' ? ' dans les fiches enregistrées' : ''}. `}Tu peux aussi partir de ta photo, juste en dessous.</p>`;
+  else if (!resultats.length) etat = `<p class="legende resultat-rien">${suggestions.length ? '' : `Rien trouvé pour « ${ech(demande)} »${web.etat === 'coupe' ? ' dans les fiches enregistrées' : ''}. `}Tu peux aussi prendre l'œuvre en photo, juste en dessous.</p>`;
   return peutEtre + liste + etat;
 }
 function noteWeb() {
@@ -893,7 +894,10 @@ function vueAjouter() {
       <input type="search" data-recherche value="${ech(recherche)}" placeholder="Artiste ou titre, même approximatif" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
     <div id="resultats" aria-live="polite">${listeResultats()}</div>
     <p class="ou"><span>ou</span></p>
-    <label class="secondaire fichier">Partir de ma photo<input type="file" accept="image/*" data-photo class="cache"></label>
+    <div class="photos">
+      <label class="principal fichier">${ICONES.appareil}<span>Prendre une photo</span><input type="file" accept="image/*" capture="environment" data-photo class="cache"></label>
+      <label class="secondaire fichier">Choisir dans mes photos<input type="file" accept="image/*" data-photo class="cache"></label>
+    </div>
     <p class="legende" id="note-web" data-web="${web.etat}">${noteWeb()}</p>
   </main>
   <div class="bas">${navigation('ajouter')}</div>`;

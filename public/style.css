@@ -560,3 +560,7 @@ label > .doute-note { margin-top: 0; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* Ajouter : l'appareil photo d'abord, la galerie ensuite. */
+.photos { display: grid; gap: var(--e2); }
+.photos .principal { gap: var(--e2); cursor: pointer; }
+.photos .secondaire { margin-top: 0; cursor: pointer; }
