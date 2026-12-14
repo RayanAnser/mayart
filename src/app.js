@@ -4,7 +4,7 @@ import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
 import { chercherSurLeWeb, telecharger } from './web.js';
-import { lireImages, garderImage } from './images.js';
+import { lireImages, garderImage, oublierImage } from './images.js';
 import { charger, enregistrer, rangerLesImagesAPart } from './store.js';
 import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag } from './tags.js';
 
@@ -30,7 +30,7 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
-function toutesLesCartes() { return [...CARTES, ...donnees.ajoutees]; }
+function toutesLesCartes() { return [...CARTES.filter((c) => !donnees.supprimees.includes(c.id)), ...donnees.ajoutees]; }
 function carte(id) { return toutesLesCartes().find((c) => c.id === id); }
 function imageDe(c) {
   const perso = donnees.images[c.id] || imagesDeSession[c.id];
@@ -106,6 +106,7 @@ function quand(echeance) {
 const trait = (taille, chemin, epaisseur = 1.7) => `<svg width="${taille}" height="${taille}" viewBox="0 0 ${taille} ${taille}" aria-hidden="true"><path d="${chemin}" stroke="currentColor" stroke-width="${epaisseur}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICONES = {
   croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
+  corbeille: trait(20, 'M3.5 5.5h13M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5'),
   petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
   coche: trait(14, 'M2 7.5l3.5 3.5L12 3.5', 1.8),
   plus: trait(22, 'M11 3v16M3 11h16', 2.2),
@@ -282,6 +283,7 @@ function vueCarte() {
         ${annulable ? `<button type="button" class="pastille pastille-annuler" data-action="annuler">${ICONES.annuler}<span>Annuler</span></button>` : ''}
       </div>
       <div class="barre-groupe">${compteur}
+        <button type="button" class="pastille pastille-bouton" data-action="supprimer" aria-label="Supprimer cette œuvre">${ICONES.corbeille}</button>
         <button type="button" class="pastille pastille-bouton" data-action="plein" aria-label="Voir l'œuvre en plein écran">${ICONES.plein}</button>
       </div>
     </header>${progression}`;
@@ -494,6 +496,46 @@ function feuilleTags() {
       <button type="button" class="secondaire" data-action="fermer-feuille">Terminé</button>
     </div>`;
   apostrophes(f);
+}
+// Supprimer une œuvre : toujours après une confirmation, car ses notes de révision partent avec elle.
+function feuilleSuppression() {
+  const c = carte(vue.id);
+  const f = document.createElement('div');
+  f.className = 'feuille';
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="alertdialog" aria-modal="true" aria-labelledby="titre-feuille" aria-describedby="texte-suppression">
+      <h2 id="titre-feuille" tabindex="-1">Supprimer cette œuvre ?</h2>
+      <p class="legende" id="texte-suppression"><b>${ech(c.titre)}</b>, ${ech(c.artiste)}, quitte le mur et tes révisions, avec ses notes, ses tags et son image. Ce n'est pas réversible.</p>
+      <button type="button" class="danger" data-action="confirmer-suppression">${ICONES.corbeille}<span>Supprimer l'œuvre</span></button>
+      <button type="button" class="secondaire" data-action="fermer-feuille">Garder l'œuvre</button>
+    </div>`;
+  apostrophes(f);
+  document.body.appendChild(f);
+  document.getElementById('titre-feuille').focus();
+}
+function supprimerCarte() {
+  const c = carte(vue.id);
+  if (!c) return;
+  const id = c.id;
+  const ajoutee = donnees.ajoutees.findIndex((x) => x.id === id);
+  if (ajoutee >= 0) donnees.ajoutees.splice(ajoutee, 1);
+  else if (!donnees.supprimees.includes(id)) donnees.supprimees.push(id);
+  delete donnees.etats[id]; delete donnees.tags[id]; delete donnees.images[id]; delete imagesDeSession[id];
+  if (baseImages) oublierImage(id).catch(() => {});
+  cacheTags.delete(id);
+  ordre = ordre.filter((x) => x !== id);
+  enregistrer(donnees);
+  derniereNote = null; // l'annulation d'une note ne doit pas ramener une œuvre supprimée
+  document.querySelector('.feuille')?.remove();
+  if (vue.mode === 'seance') {
+    // En séance, on passe à l'œuvre suivante, comme après une note.
+    if (vue.libre) vue.liste = vue.liste.filter((x) => x !== id);
+    const suivante = vue.libre ? vue.liste[0] : plan.prochaine(fileDuJour().cartes, new Date())?.id;
+    if (suivante) aller({ ...vue, id: suivante, face: 'recto', total: Math.max(1, vue.total - 1) });
+    else if (vue.revues) aller({ nom: 'fin', notes: vue.notes, revues: vue.revues, duree: Date.now() - vue.debut });
+    else aller({ nom: 'mur' });
+  } else aller({ nom: 'mur' });
+  toast(`${c.titre} a été supprimée du mur`, false);
 }
 function changerTags(operation, tag) {
   const c = carte(vue.id);
@@ -973,6 +1015,7 @@ async function enregistrerBrouillon() {
   const image = b.image?.startsWith('data:') ? { src: b.image, ratio: b.ratio } : b.locale || null;
   if (image && nouvelle.imageSousDroits) image.sousDroits = true;
   donnees.ajoutees.push(nouvelle);
+  donnees.supprimees = donnees.supprimees.filter((x) => x !== id);
   donnees.etats[id] = plan.etatNeuf(new Date());
   ordre.unshift(id);
   recherche = '';
@@ -1039,6 +1082,8 @@ document.addEventListener('click', (ev) => {
     tags: () => { feuilleTags(); document.getElementById('titre-feuille').focus(); },
     'choisir-tag': feuilleChoixTag,
     'fermer-feuille': fermerFeuille,
+    supprimer: feuilleSuppression,
+    'confirmer-suppression': supprimerCarte,
     quiz: feuilleNiveauQuiz,
     'quiz-passer': () => repondreLibre(true),
     'quiz-suivant': quizSuivant,

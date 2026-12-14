@@ -38,4 +38,5 @@ export function lireImages() {
   });
 }
 export const garderImage = (id, image) => operation('readwrite', (magasin) => { magasin.put(image, id); });
+export const oublierImage = (id) => operation('readwrite', (magasin) => { magasin.delete(id); });
 export const viderImages = () => operation('readwrite', (magasin) => { magasin.clear(); });

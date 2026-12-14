@@ -27,7 +27,7 @@ function donneesDeDemo(maintenant) {
     }
   }
   return {
-    version: VERSION, etats, ajoutees: [], images: {}, tags: {}, journal: [],
+    version: VERSION, etats, ajoutees: [], supprimees: [], images: {}, tags: {}, journal: [],
     jour: { date: cleDuJour(maintenant), nouvelles: 0, revisions: 0 },
     reglages: { retention: REGLAGES_DEFAUT.retention, nouvellesParJour: REGLAGES_DEFAUT.nouvellesParJour, examen: '' },
     seancesFaites: 0,
@@ -42,6 +42,7 @@ export function charger(maintenant = new Date()) {
   } catch { d = null; }
   if (!d || d.version !== VERSION) d = donneesDeDemo(maintenant);
   d.tags = d.tags || {}; // données enregistrées avant l'arrivée des tags
+  d.supprimees = d.supprimees || []; // œuvres de départ que l'utilisatrice a retirées du mur
   if (d.jour.date !== cleDuJour(maintenant)) d.jour = { date: cleDuJour(maintenant), nouvelles: 0, revisions: 0 };
   return d;
 }
