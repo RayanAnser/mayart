@@ -1013,6 +1013,16 @@ const estDuWeb = (adresse) => /^https?:/.test(adresse || '');
 // Puis la fiche vient de Wikidata, comme pour une recherche, et la personne confirme. Si rien n'est reconnu
 // (ou sans serveur, sur une page statique), on garde la photo et la fiche se remplit à la main.
 const PATIENCE_RECONNAISSANCE = 45000;
+// L'app publiée sur GitHub Pages n'a pas de serveur : elle demande la reconnaissance au serveur Railway.
+const SERVEUR_RAILWAY = 'https://mayart-production.up.railway.app';
+const adresseReconnaissance = () => `${location.hostname.endsWith('github.io') ? SERVEUR_RAILWAY : ''}${location.hostname.endsWith('github.io') && SERVEUR_RAILWAY ? '/' : ''}api/reconnaitre`;
+const PANNES = {
+  cle: 'La reconnaissance n\'est pas encore branchée : il manque la clé sur le serveur.',
+  limite: 'Beaucoup de photos en peu de temps : réessaie dans une heure.',
+  taille: 'Cette photo est trop lourde pour la reconnaissance.',
+  service: 'Le service de reconnaissance a répondu une erreur.',
+  reseau: 'Le serveur de reconnaissance n\'a pas répondu.',
+};
 function vueReconnaissance() {
   return `<main class="page">
     <h1 class="marque">MAYART</h1>
@@ -1027,21 +1037,28 @@ async function reconnaitrePhoto(photo) {
   const jeton = Symbol('reconnaissance');
   aller({ nom: 'reconnaissance', photo, jeton });
   const encore = () => vue.nom === 'reconnaissance' && vue.jeton === jeton;
-  let r = null;
+  let r = null; let panne = null;
   const controleur = new AbortController();
   const patience = setTimeout(() => controleur.abort(), PATIENCE_RECONNAISSANCE);
   try {
-    const reponse = await fetch('api/reconnaitre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: photo.src }), signal: controleur.signal });
+    const reponse = await fetch(adresseReconnaissance(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: photo.src }), signal: controleur.signal });
     if (reponse.ok) r = await reponse.json();
-  } catch { r = null; } finally { clearTimeout(patience); }
+    else panne = (await reponse.json().catch(() => ({}))).erreur || (reponse.status === 404 || reponse.status === 405 || reponse.status === 501 ? 'absent' : 'service');
+  } catch { panne = 'reseau'; } finally { clearTimeout(patience); }
   if (!encore()) return;
   if (!r?.trouve) {
     aller({ nom: 'validation', brouillon: brouillonPhoto(photo) });
-    return toast(r ? 'Je n\'ai pas reconnu cette œuvre. Remplis la fiche, ta photo est gardée.' : 'La reconnaissance n\'est pas disponible ici. Remplis la fiche, ta photo est gardée.', false);
+    const pourquoi = r ? 'Je n\'ai pas reconnu cette œuvre.' : PANNES[panne] || 'La reconnaissance n\'est pas disponible sur cette version de l\'app.';
+    return toast(`${pourquoi} Remplis la fiche, ta photo est gardée.`, false);
   }
-  const nom = `${r.artiste} ${r.titre}`;
+  // Wikidata cherche mieux sans les précisions entre parenthèses (« autoportrait présumé »…).
+  const titre = r.titre.replace(/\s*\([^)]*\)/g, '').trim() || r.titre;
+  const nom = `${r.artiste} ${titre}`;
   let fiche = null;
-  try { fiche = (await chercherSurLeWeb(nom)).resultats[0] || null; } catch { fiche = null; }
+  for (const essai of [nom, titre]) {
+    try { fiche = (await chercherSurLeWeb(essai)).resultats[0] || null; } catch { fiche = null; break; }
+    if (fiche) break;
+  }
   if (!encore()) return;
   recherche = nom;
   const reconnue = `Reconnue d'après ta photo : ${r.artiste}, ${r.titre}. Vérifie que c'est la bonne œuvre.`;

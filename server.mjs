@@ -27,31 +27,38 @@ function tropDEnvois(ip) {
   liste.push(maintenant); envois.set(ip, liste);
   return liste.length > PAR_HEURE;
 }
-const json = (reponse, statut, objet) => reponse.writeHead(statut, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(objet));
+// L'app publiée sur GitHub Pages n'a pas de serveur : elle appelle celui-ci, d'où l'autorisation de cette origine.
+const ORIGINES = new Set(['https://rayananser.github.io', ...(process.env.MAYART_ORIGINES || '').split(',').filter(Boolean)]);
+const entetesCors = (requete) => (ORIGINES.has(requete.headers.origin)
+  ? { 'Access-Control-Allow-Origin': requete.headers.origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' }
+  : {});
+const json = (reponse, statut, objet, cors) => reponse.writeHead(statut, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }).end(JSON.stringify(objet));
 
-async function routeReconnaitre(requete, reponse) {
-  if (!process.env.ANTHROPIC_API_KEY) return json(reponse, 503, { erreur: 'cle' });
+async function routeReconnaitre(requete, reponse, cors) {
+  if (!process.env.ANTHROPIC_API_KEY) return json(reponse, 503, { erreur: 'cle' }, cors);
   const ip = String(requete.headers['x-forwarded-for'] || requete.socket.remoteAddress).split(',')[0].trim();
-  if (tropDEnvois(ip)) return json(reponse, 429, { erreur: 'limite' });
+  if (tropDEnvois(ip)) return json(reponse, 429, { erreur: 'limite' }, cors);
   let corps = '';
   for await (const morceau of requete) {
     corps += morceau;
-    if (corps.length > TAILLE_MAX + 1000) return json(reponse, 413, { erreur: 'taille' });
+    if (corps.length > TAILLE_MAX + 1000) return json(reponse, 413, { erreur: 'taille' }, cors);
   }
   try {
     const { image } = JSON.parse(corps);
-    return json(reponse, 200, await reconnaitre(image));
+    return json(reponse, 200, await reconnaitre(image), cors);
   } catch (e) {
     console.error('reconnaissance :', e.status || e.statut || '', e.message);
-    return json(reponse, e.statut || 502, { erreur: 'service' });
+    return json(reponse, e.statut || 502, { erreur: 'service' }, cors);
   }
 }
 
 createServer(async (requete, reponse) => {
   try {
     if (requete.url === '/api/reconnaitre') {
-      if (requete.method !== 'POST') { reponse.writeHead(405, { Allow: 'POST' }).end(); return; }
-      await routeReconnaitre(requete, reponse); return;
+      const cors = entetesCors(requete);
+      if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }
+      if (requete.method !== 'POST') { reponse.writeHead(405, { Allow: 'POST', ...cors }).end(); return; }
+      await routeReconnaitre(requete, reponse, cors); return;
     }
     if (requete.method !== 'GET' && requete.method !== 'HEAD') { reponse.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
     const chemin = decodeURIComponent(new URL(requete.url, 'http://x').pathname);
