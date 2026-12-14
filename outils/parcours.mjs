@@ -18,10 +18,11 @@ async function ouvrir(w, h, opts = {}, init, web) {
   const p = await ctx.newPage();
   if (init) await p.addInitScript(init);
   if (web) await web(p); else await p.route(WIKIMEDIA, (route) => route.abort());
-  p.on('console', (m) => { if (m.type() === 'error' && !WIKIMEDIA.test(m.location().url)) erreurs.push(`${w}: ${m.text()}`); });
+  p.on('console', (m) => { if (m.type() === 'error' && !WIKIMEDIA.test(m.location().url) && !m.location().url.includes('/api/reconnaitre')) erreurs.push(`${w}: ${m.text()}`); });
   p.on('pageerror', (e) => erreurs.push(`${w}: ${e.message}`));
   p.on('requestfailed', (r) => { if (!WIKIMEDIA.test(r.url())) erreurs.push(`${w}: échec ${r.url()}`); });
-  p.on('response', (r) => { if (r.status() >= 400) erreurs.push(`${w}: ${r.status()} ${r.url()}`); });
+  // Sans serveur de reconnaissance (page statique), api/reconnaitre répond une erreur : c'est attendu, l'app passe à la saisie.
+  p.on('response', (r) => { if (r.status() >= 400 && !r.url().includes('/api/reconnaitre')) erreurs.push(`${w}: ${r.status()} ${r.url()}`); });
   await p.goto(URL); await p.waitForSelector('.tuile'); await p.evaluate(() => document.fonts.ready);
   return p;
 }
