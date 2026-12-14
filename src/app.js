@@ -29,6 +29,13 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
+// « Mélanger » sur le mur : un ordre gardé en mémoire seulement, l'actualisation revient à l'ordre de base.
+let ordreMelange = null;
+function ordreDuMur() {
+  if (!ordreMelange) return ordreDeBase();
+  const rang = new Map(ordreMelange.map((id, i) => [id, i]));
+  return ordreDeBase().sort((a, b) => (rang.get(a.id) ?? -1) - (rang.get(b.id) ?? -1));
+}
 // Ordre de base du mur : par date d'ajout, la plus récente d'abord ; les œuvres de départ ensuite, dans leur ordre.
 // Seuls « Mélanger » (le temps de la visite) et le mode Aléatoire changent cet ordre.
 function ordreDeBase() {
