@@ -63,3 +63,65 @@ test('avec trop peu d\'œuvres, pas de quiz', () => {
 test('le même tirage donne le même quiz', () => {
   assert.deepEqual(composerQuiz(CARTES, 5, alea(42)), composerQuiz(CARTES, 5, alea(42)));
 });
+
+// ---------- Niveau difficile ----------
+import { juger, ecart, bornesDeDate, composerQuizLibre } from '../src/quiz.js';
+
+const verdict = (r, a, t) => juger(r, a, t).verdict;
+
+test('une inversion de deux lettres compte pour une seule faute', () => {
+  assert.equal(ecart('velasquez', 'velazquez'), 1);
+  assert.equal(ecart('rmebrandt', 'rembrandt'), 1);
+});
+
+test('artiste : le nom suffit, une faute légère passe, un autre nom ou le prénom seul non', () => {
+  assert.equal(verdict('Rembrandt', 'Rembrandt', 'artiste'), 'juste');
+  assert.equal(verdict('rembrant', 'Rembrandt', 'artiste'), 'presque');
+  assert.equal(verdict('Eyck', 'Jan van Eyck', 'artiste'), 'juste');
+  assert.equal(verdict('Vigée Lebrun', 'Élisabeth Vigée Le Brun', 'artiste'), 'juste');
+  assert.equal(verdict('Caravage', 'Le Caravage', 'artiste'), 'juste');
+  assert.equal(verdict('Jan', 'Jan van Eyck', 'artiste'), 'faux');
+  assert.equal(verdict('Delacroix', 'Gustave Courbet', 'artiste'), 'faux');
+  assert.equal(verdict('Titien', 'Le Tintoret', 'artiste'), 'faux');
+  assert.equal(verdict('', 'Rembrandt', 'artiste'), 'faux');
+});
+
+test('titre : les mots essentiels, sans articles ; un mot faux ou un autre nombre est refusé', () => {
+  assert.equal(verdict('homme au turban rouge', 'L’Homme au turban rouge', 'titre'), 'juste');
+  assert.equal(verdict('l homme au turbn rouge', 'L’Homme au turban rouge', 'titre'), 'presque');
+  assert.equal(verdict('homme au chapeau rouge', 'L’Homme au turban rouge', 'titre'), 'faux');
+  assert.equal(verdict('autoportrait 63 ans', 'Autoportrait à l’âge de 63 ans', 'titre'), 'juste');
+  assert.equal(verdict('autoportrait 34 ans', 'Autoportrait à l’âge de 63 ans', 'titre'), 'faux');
+});
+
+test('date : l\'année exacte, ou une année dans la fourchette donnée par la fiche', () => {
+  assert.deepEqual(bornesDeDate('années 1580'), [1580, 1589]);
+  assert.deepEqual(bornesDeDate('vers 1665-1669'), [1665, 1669]);
+  assert.equal(bornesDeDate('À renseigner'), null);
+  assert.equal(verdict('1433', '1433', 'date'), 'juste');
+  assert.equal(verdict('1434', '1433', 'date'), 'faux');
+  assert.equal(verdict('vers 1667', 'vers 1665-1669', 'date'), 'juste');
+  assert.equal(verdict('1590', 'années 1580', 'date'), 'faux');
+});
+
+test('lieu : le musée est demandé ; la ville seule ne suffit pas et le dit', () => {
+  assert.equal(verdict('National Gallery', 'Londres, National Gallery', 'lieu'), 'juste');
+  assert.equal(verdict('national galery', 'Londres, National Gallery', 'lieu'), 'presque');
+  assert.equal(verdict('Louvre', 'Paris, musée du Louvre', 'lieu'), 'juste');
+  assert.deepEqual(juger('Londres', 'Londres, National Gallery', 'lieu'), { verdict: 'faux', raison: 'ville' });
+  assert.equal(verdict('Prado', 'Paris, musée du Louvre', 'lieu'), 'faux');
+});
+
+test('quiz difficile : seulement des questions qu\'on sait juger', () => {
+  const cartes = [
+    { id: 'a', artiste: 'Rembrandt', titre: 'Autoportrait', date: 'À renseigner', lieu: 'Collection particulière' },
+    { id: 'b', artiste: 'À renseigner', titre: 'Sans titre', date: '1967', lieu: 'Londres, Tate' },
+  ];
+  for (let k = 0; k < 20; k++) {
+    for (const q of composerQuizLibre(cartes, 2)) {
+      if (q.id === 'a') assert.ok(['artiste', 'titre'].includes(q.type));
+      if (q.id === 'b') assert.ok(['titre', 'date', 'lieu'].includes(q.type));
+      assert.equal(q.libre, true);
+    }
+  }
+});

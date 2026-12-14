@@ -1,7 +1,7 @@
 import { CARTES, QUESTIONS } from './cards.js';
 import { CATALOGUE } from './catalogue.js';
 import { chercher, normaliser } from './recherche.js';
-import { composerQuiz, TYPES } from './quiz.js';
+import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
 import { chercherSurLeWeb, telecharger } from './web.js';
 import { lireImages, garderImage, viderImages } from './images.js';
@@ -596,7 +596,7 @@ function vueRevisions() {
       ${mode('tag', 'data-action="choisir-tag"', 'Tag', 'Un artiste, un siècle, une technique : entre un tag ou choisis-le.', 'À toi de choisir')}
       ${mode('programme', 'data-revision="programme"', 'Programme', 'Toutes les œuvres, question par question, de la plus ancienne à la plus récente.', `${pluriel(n, 'œuvre')}, ${minutesPour(n)} min`)}
       ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort dans tout le mur.`, `${minutesPour(tirage)} min`)}
-      ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Une œuvre, quatre réponses : artiste, titre, date ou lieu.', `${pluriel(questions, 'question')}`)}
+      ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Artiste, titre, date ou lieu : au choix parmi quatre, ou à écrire toi-même.', `${pluriel(questions, 'question')}`)}
     </ul>
     <p class="legende">Tag, Programme et Aléatoire : chaque note compte, la prochaine révision de l'œuvre est recalculée. Le quiz ne change rien au calendrier.</p>
     <details class="bloc reglages" ${vue.reglagesOuverts ? 'open' : ''}>
@@ -626,11 +626,30 @@ function reviser(choix) {
 }
 
 // ---------- Quiz ----------
-function demarrerQuiz() {
-  const questions = composerQuiz(avecImage(), TAILLE_QUIZ);
-  if (!questions.length) return toast('Il faut au moins 4 œuvres avec image pour lancer un quiz', false);
+// Deux niveaux : Facile, quatre réponses au choix ; Difficile, la réponse est tapée puis jugée.
+function feuilleNiveauQuiz() {
+  const f = document.createElement('div');
+  f.className = 'feuille';
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille" tabindex="-1">Quiz</h2>
+      <ul class="niveaux">
+        <li><button type="button" class="niveau niveau-facile" data-niveau="facile"><b>Facile</b><span>Quatre réponses, tu choisis la bonne.</span></button></li>
+        <li><button type="button" class="niveau niveau-difficile" data-niveau="difficile"><b>Difficile</b><span>Tu écris la réponse. Une petite faute d'orthographe passe, une erreur sur le fond non.</span></button></li>
+      </ul>
+      <button type="button" class="secondaire" data-action="fermer-feuille">Fermer</button>
+    </div>`;
+  apostrophes(f);
+  document.body.appendChild(f);
+  document.getElementById('titre-feuille').focus();
+}
+function demarrerQuiz(niveau = 'facile') {
+  const libre = niveau === 'difficile';
+  const questions = libre ? composerQuizLibre(avecImage(), TAILLE_QUIZ) : composerQuiz(avecImage(), TAILLE_QUIZ);
+  document.querySelector('.feuille')?.remove();
+  if (!questions.length) return toast(libre ? 'Il faut au moins une œuvre avec image pour lancer un quiz' : 'Il faut au moins 4 œuvres avec image pour lancer un quiz', false);
   fermerToast();
-  aller({ nom: 'quiz', questions, i: 0, bonnes: 0, ratees: [], reponse: null });
+  aller({ nom: 'quiz', questions, i: 0, bonnes: 0, ratees: [], reponse: null, libre });
 }
 function vueQuiz() {
   const q = vue.questions[vue.i];
@@ -650,8 +669,14 @@ function vueQuiz() {
     </div>
     <div class="quiz-bas">
       <h2 class="quiz-question" tabindex="-1" data-focus>${ech(TYPES[q.type].question)}</h2>
-      <ol class="quiz-choix">${q.choix.map((texte, k) => `<li><button type="button" class="choix" data-choix="${k}"><span class="choix-texte">${ech(texte)}</span><kbd aria-hidden="true">${k + 1}</kbd></button></li>`).join('')}</ol>
-      <div class="quiz-suite"></div>
+      ${q.libre ? `<form class="quiz-libre" data-form-quiz>
+        <label class="cache" for="quiz-reponse">Ta réponse</label>
+        <input id="quiz-reponse" data-quiz-reponse autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" inputmode="${q.type === 'date' ? 'numeric' : 'text'}" placeholder="${{ artiste: 'Nom de l\'artiste', titre: 'Titre de l\'œuvre', date: 'Année', lieu: 'Musée' }[q.type]}">
+        <button type="submit" class="tag-valider">Valider</button>
+      </form>
+      <p class="quiz-verdict" role="status"></p>`
+    : `<ol class="quiz-choix">${q.choix.map((texte, k) => `<li><button type="button" class="choix" data-choix="${k}"><span class="choix-texte">${ech(texte)}</span><kbd aria-hidden="true">${k + 1}</kbd></button></li>`).join('')}</ol>`}
+      <div class="quiz-suite">${q.libre ? '<button type="button" class="secondaire secondaire-discret" data-action="quiz-passer">Je ne sais pas</button>' : ''}</div>
     </div>
   </main>`;
 }
@@ -676,6 +701,39 @@ function repondre(k) {
   suite.innerHTML = `<button type="button" class="principal" data-action="quiz-suivant"><span>${dernier ? 'Voir le résultat' : 'Question suivante'}</span></button>`;
   suite.querySelector('button').focus({ preventScroll: true });
   dire(juste ? 'Juste.' : `Ce n'était pas ça. Bonne réponse : ${q.bonne}.`);
+}
+// Niveau difficile : la réponse tapée est jugée, puis la bonne réponse est toujours montrée.
+function repondreLibre(passer = false) {
+  if (vue.nom !== 'quiz' || vue.reponse !== null) return;
+  const q = vue.questions[vue.i];
+  const c = carte(q.id);
+  const champ = racine.querySelector('[data-quiz-reponse]');
+  const tape = passer ? '' : champ.value.trim();
+  if (!passer && !tape) { champ.focus(); return; }
+  const { verdict, raison } = passer ? { verdict: 'faux' } : juger(tape, q.bonne, q.type);
+  const juste = verdict !== 'faux';
+  vue.reponse = tape;
+  if (juste) vue.bonnes += 1; else vue.ratees.push(q.id);
+  champ.readOnly = true;
+  racine.querySelector('.quiz-libre').dataset.verdict = verdict;
+  racine.querySelector('.quiz-libre [type="submit"]').disabled = true;
+  const bonne = `<b>${ech(q.bonne)}</b>`;
+  const texte = verdict === 'juste' ? `${ICONES.coche} Juste.`
+    : verdict === 'presque' ? `${ICONES.coche} Juste, à une faute d'orthographe près. On écrit : ${bonne}.`
+      : passer ? `La réponse : ${bonne}.`
+        : raison === 'ville' ? `${ICONES.petiteCroix} C'est la bonne ville, mais il fallait le musée : ${bonne}.`
+          : `${ICONES.petiteCroix} Pas tout à fait. La réponse : ${bonne}.`;
+  const verdictEl = racine.querySelector('.quiz-verdict');
+  verdictEl.innerHTML = texte;
+  verdictEl.dataset.verdict = verdict;
+  apostrophes(verdictEl);
+  const legende = racine.querySelector('.quiz-legende');
+  legende.textContent = `${c.artiste}, ${c.titre}, ${c.date}`.replaceAll("'", '’');
+  legende.hidden = false;
+  const dernier = vue.i === vue.questions.length - 1;
+  const suite = racine.querySelector('.quiz-suite');
+  suite.innerHTML = `<button type="button" class="principal" data-action="quiz-suivant"><span>${dernier ? 'Voir le résultat' : 'Question suivante'}</span></button>`;
+  suite.querySelector('button').focus({ preventScroll: true });
 }
 function quizSuivant() {
   if (vue.nom !== 'quiz' || vue.reponse === null) return;
@@ -947,7 +1005,7 @@ document.addEventListener('click', (ev) => {
     fermerToast();
     return selonAdresse();
   }
-  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag]');
+  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau]');
   if (!el) {
     // Toucher la fiche, hors lien et bouton, retourne la carte comme toucher l'œuvre.
     if (ev.target.closest('[data-retour]') && !ev.target.closest('a, button, input')) retourner();
@@ -958,6 +1016,7 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
   if (el.dataset.revision) return reviser(el.dataset.revision);
   if (el.dataset.choix) return repondre(Number(el.dataset.choix));
+  if (el.dataset.niveau) return demarrerQuiz(el.dataset.niveau);
   if (el.dataset.doute) return toast(`À vérifier. ${carte(vue.id).doutes[el.dataset.doute]}`, false);
   if (el.dataset.retirerTag) return changerTags(retirerTag, el.dataset.retirerTag);
   if (el.dataset.ajouterTag) return changerTags(ajouterTag, el.dataset.ajouterTag);
@@ -991,7 +1050,8 @@ document.addEventListener('click', (ev) => {
     tags: () => { feuilleTags(); document.getElementById('titre-feuille').focus(); },
     'choisir-tag': feuilleChoixTag,
     'fermer-feuille': fermerFeuille,
-    quiz: demarrerQuiz,
+    quiz: feuilleNiveauQuiz,
+    'quiz-passer': () => repondreLibre(true),
     'quiz-suivant': quizSuivant,
     'reviser-ratees': () => demarrerSeanceLibre(vue.ratees),
     'confirmer-ajout': enregistrerBrouillon,
@@ -1060,6 +1120,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if ('formulaire' in ev.target.dataset) return enregistrerBrouillon();
+  if ('formQuiz' in ev.target.dataset) return repondreLibre();
   if ('formTag' in ev.target.dataset) {
     const champ = ev.target.querySelector('input');
     if (nettoyerTag(champ.value)) changerTags(ajouterTag, champ.value);

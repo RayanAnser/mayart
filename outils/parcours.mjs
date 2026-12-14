@@ -194,7 +194,7 @@ if (veut('quiz')) {
   const p = await ouvrir(360, 640);
   await p.tap('.nav a[href="#revisions"]'); await p.waitForSelector('.modes');
   const avant = await journal(p);
-  await p.tap('.mode-quiz'); await p.waitForSelector('.quiz'); await p.waitForTimeout(300); await shot(p, 'quiz-question'); await petites(p, 'quiz');
+  await p.tap('.mode-quiz'); await p.tap('.niveau-facile'); await p.waitForSelector('.quiz'); await p.waitForTimeout(300); await shot(p, 'quiz-question'); await petites(p, 'quiz');
   let bonnes = 0; let n = 0; const delais = [];
   while (await p.$('.quiz')) {
     const q = await p.evaluate(() => ({ question: document.querySelector('.quiz-question').textContent, choix: [...document.querySelectorAll('.choix-texte')].map((c) => c.textContent), page: document.documentElement.scrollWidth > innerWidth, bas: document.querySelector('.quiz').scrollHeight - document.querySelector('.quiz').clientHeight }));
@@ -268,7 +268,7 @@ if (veut('bureau')) {
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   console.log('Échap revient au mur :', await p.evaluate(() => document.querySelector('#app').dataset.vue));
   await p.click('.nav a[href="#revisions"]'); await p.waitForSelector('.modes'); await shot(p, '1280-revisions');
-  await p.click('.mode-quiz'); await p.waitForSelector('.quiz'); await p.waitForTimeout(200); await shot(p, '1280-quiz');
+  await p.click('.mode-quiz'); await p.click('.niveau-facile'); await p.waitForSelector('.quiz'); await p.waitForTimeout(200); await shot(p, '1280-quiz');
   await p.keyboard.press('2'); await p.waitForTimeout(100);
   console.log('quiz au clavier, 2 répond :', await p.evaluate(() => `${document.querySelectorAll('.choix.juste').length} bonne réponse marquée, focus ${document.activeElement.dataset.action}`));
   await p.keyboard.press('Enter'); await p.waitForTimeout(150);
@@ -286,7 +286,7 @@ if (veut('texte')) {
   await clic(p, '[data-action="fermer"]');
   await p.tap('.nav a[href="#revisions"]'); await p.waitForSelector('.modes'); await shot(p, '200-revisions');
   console.log('200 % Révisions, débordement horizontal :', await p.evaluate(() => document.documentElement.scrollWidth > innerWidth));
-  await p.tap('.mode-quiz'); await p.waitForSelector('.quiz'); await p.waitForTimeout(200); await shot(p, '200-quiz');
+  await p.tap('.mode-quiz'); await p.tap('.niveau-facile'); await p.waitForSelector('.quiz'); await p.waitForTimeout(200); await shot(p, '200-quiz');
   console.log('200 % quiz : débordement horizontal :', await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), '| réponses atteignables en défilant :', await p.evaluate(() => { const q = document.querySelector('.quiz'); return q.scrollHeight > q.clientHeight ? getComputedStyle(q).overflowY : 'tout tient'; }));
   await p.context().close();
   // Paysage et mouvement réduit.
@@ -297,7 +297,7 @@ if (veut('texte')) {
   await q.tap('[data-note="su"]'); await q.waitForTimeout(100);
   console.log('mouvement réduit, aucun double de carte :', await q.evaluate(() => document.querySelectorAll('.fantome').length === 0));
   await clic(q, '[data-action="fermer"]');
-  await q.tap('.nav a[href="#revisions"]'); await q.waitForSelector('.modes'); await q.tap('.mode-quiz'); await q.waitForSelector('.quiz'); await q.waitForTimeout(150); await shot(q, 'paysage-quiz');
+  await q.tap('.nav a[href="#revisions"]'); await q.waitForSelector('.modes'); await q.tap('.mode-quiz'); await q.tap('.niveau-facile'); await q.waitForSelector('.quiz'); await q.waitForTimeout(150); await shot(q, 'paysage-quiz');
   await q.context().close();
 }
 
@@ -418,6 +418,45 @@ if (veut('horsligne')) {
   await p.tap('.nav-plus'); await p.waitForSelector('[data-recherche]'); await p.fill('[data-recherche]', 'rembrandt'); await p.waitForTimeout(700);
   console.log('hors connexion, ajout :', await p.evaluate(() => `${document.querySelectorAll('.resultat').length} résultats, web ${document.getElementById('note-web').dataset.web}`));
   await shot(p, 'horsligne-ajout');
+  await p.context().close();
+}
+
+if (veut('quizlibre')) {
+  const { CARTES } = await import('../src/cards.js');
+  const p = await ouvrir(360, 640);
+  await p.tap('.nav a[href="#revisions"]'); await p.waitForSelector('.modes');
+  const avant = await journal(p);
+  await p.tap('.mode-quiz'); await p.waitForSelector('.niveaux'); await p.waitForTimeout(300); await shot(p, 'quiz-niveaux'); await petites(p, 'niveaux');
+  console.log('feuille des niveaux :', await p.evaluate(() => [...document.querySelectorAll('.niveau b')].map((b) => b.textContent)), '| focus :', await p.evaluate(() => document.activeElement.id));
+  await p.tap('.niveau-difficile'); await p.waitForSelector('.quiz-libre'); await p.waitForTimeout(300); await shot(p, 'libre-question'); await petites(p, 'quiz libre');
+  const faute = (t) => t.length > 5 ? t.slice(0, 2) + t.slice(3) : t; // une lettre en moins
+  const attendus = { 0: 'juste', 1: 'presque', 2: 'faux', 3: 'passer' };
+  let n = 0; let comptees = 0;
+  while (await p.$('.quiz')) {
+    const q = await p.evaluate(() => ({ question: document.querySelector('.quiz-question').textContent, src: document.querySelector('.quiz-cadre img').getAttribute('src'), page: document.documentElement.scrollWidth > innerWidth, bas: document.querySelector('.quiz').scrollHeight - document.querySelector('.quiz').clientHeight, legende: document.querySelector('.quiz-legende').hidden }));
+    const c = CARTES.find((x) => x.image === q.src);
+    const type = /Qui/.test(q.question) ? 'artiste' : /titre/i.test(q.question) ? 'titre' : /quand|date|année/i.test(q.question) ? 'date' : 'lieu';
+    const bonne = { artiste: c.artiste, titre: c.titre, date: c.date, lieu: c.lieu }[type];
+    if (q.page || q.bas > 1 || !q.legende) console.log(`  ! question ${n + 1} : horizontal ${q.page}, vertical +${q.bas}px, légende cachée ${q.legende}`);
+    const mode = attendus[n % 4];
+    if (mode === 'passer') await p.tap('[data-action="quiz-passer"]');
+    else {
+      const texte = mode === 'juste' ? bonne.toLowerCase() : mode === 'presque' ? faute(type === 'lieu' ? bonne.split(', ').pop() : type === 'artiste' ? bonne.split(' ').pop() : bonne) : 'zzzz';
+      await p.fill('[data-quiz-reponse]', texte); await p.keyboard.press('Enter');
+      q.tape = texte;
+    }
+    await p.waitForSelector('[data-action="quiz-suivant"]'); await p.waitForTimeout(120);
+    const r = await p.evaluate(() => ({ verdict: document.querySelector('.quiz-verdict').dataset.verdict, texte: document.querySelector('.quiz-verdict').textContent, focus: document.activeElement.dataset.action, bas: document.querySelector('.quiz').scrollHeight - document.querySelector('.quiz').clientHeight, page: document.documentElement.scrollWidth > innerWidth }));
+    if (r.verdict !== 'faux') comptees++;
+    if (r.bas > 1 || r.page) console.log(`  ! après réponse ${n + 1} : déborde de ${r.bas}px, horizontal ${r.page}`);
+    console.log(`  ${n + 1}. [${type}] « ${bonne} » | tapé : ${q.tape ?? '(je ne sais pas)'} | voulu ${mode}, obtenu ${r.verdict} | ${r.texte.trim()} | focus ${r.focus}`);
+    if (n < 4) await shot(p, `libre-${mode}`);
+    await p.evaluate(() => document.querySelector('.quiz-libre').requestSubmit()); await p.waitForTimeout(100); // une 2e validation ne doit rien changer
+    await p.tap('[data-action="quiz-suivant"]'); await p.waitForSelector('.quiz-question, .fin');
+    n++; if (n > 20) break;
+  }
+  await p.waitForSelector('.fin'); await shot(p, 'libre-fin');
+  console.log(`quiz difficile : ${n} questions, ${comptees} comptées justes par le test | écran de fin :`, await p.evaluate(() => `${document.querySelector('.chiffre').textContent} | ${document.querySelectorAll('.fin-liste li').length} à reprendre`), '| journal inchangé :', await journal(p) === avant);
   await p.context().close();
 }
 
