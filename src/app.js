@@ -21,7 +21,6 @@ const annonce = document.getElementById('annonce');
 let donnees = charger();
 let plan = creerPlanificateur(donnees.reglages);
 let filtre = 'tout';
-let ordre = melanger(toutesLesCartes().map((c) => c.id));
 let vue = { nom: 'mur' };
 let derniereNote = null; // pour « Annuler »
 let minuterieToast = null;
@@ -30,6 +29,13 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
+// Le mur garde toujours le même ordre, celui du programme : la question, puis la date de l'œuvre.
+// Seul le mode « Aléatoire » mélange.
+function ordreDeBase() {
+  const rangs = Object.keys(QUESTIONS);
+  const rang = (c) => { const r = rangs.indexOf(c.question); return r < 0 ? rangs.length : r; };
+  return [...toutesLesCartes()].sort((a, b) => rang(a) - rang(b) || annee(a) - annee(b) || a.titre.localeCompare(b.titre, 'fr'));
+}
 function toutesLesCartes() { return [...CARTES.filter((c) => !donnees.supprimees.includes(c.id)), ...donnees.ajoutees]; }
 function carte(id) { return toutesLesCartes().find((c) => c.id === id); }
 function imageDe(c) {
@@ -104,13 +110,16 @@ function quand(echeance) {
   return `dans ${libelleIntervalle(reste)}`;
 }
 const trait = (taille, chemin, epaisseur = 1.7) => `<svg width="${taille}" height="${taille}" viewBox="0 0 ${taille} ${taille}" aria-hidden="true"><path d="${chemin}" stroke="currentColor" stroke-width="${epaisseur}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+// Clins d'œil pour Maya : l'olive verte farcie au piment, le piment, le verre de jus de cornichon.
+const OLIVE = (classe = 'olive') => `<svg class="${classe}" viewBox="0 0 24 16" aria-hidden="true"><ellipse cx="11" cy="8" rx="10" ry="7" fill="#6F8F2C" stroke="#3E5216" stroke-width="1.2"/><ellipse cx="18.2" cy="8" rx="2.9" ry="3.3" fill="#D8352A" stroke="#8E1C15" stroke-width=".8"/><ellipse cx="7.5" cy="4.6" rx="3.2" ry="1.3" fill="#fff" opacity=".35"/></svg>`;
+const PIMENT = '<svg class="piment" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 6.5c2.5.5 4 2.8 3.4 5.6-1 4.8-7.6 9.1-14.4 8.6-.9-.1-1-1.2-.2-1.5 4.8-1.7 7.4-5.6 8.4-9.8.4-1.9 1.4-3.2 2.8-2.9z" fill="currentColor"/><path d="M15.6 6.6c.2-1.8 1.2-3.3 3-4.1" stroke="#2F6B2A" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>';
+const VERRE = '<svg class="verre" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12l-1.6 17.2a1 1 0 0 1-1 .8H8.6a1 1 0 0 1-1-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7 9.5h10l-1.1 10.3H8.1z" fill="#B9CC6A"/><ellipse cx="12" cy="13.5" rx="1.6" ry="3.4" fill="#5E7A22" transform="rotate(-20 12 13.5)"/></svg>';
 const ICONES = {
   croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
   corbeille: trait(20, 'M3.5 5.5h13M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5'),
   petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
   coche: trait(14, 'M2 7.5l3.5 3.5L12 3.5', 1.8),
   plus: trait(22, 'M11 3v16M3 11h16', 2.2),
-  melange: trait(22, 'M2 6h4l8 10h5M2 16h4l2.5-3.1M12.5 8.1L14 6h5M16.5 3.5L19 6l-2.5 2.5M16.5 13.5L19 16l-2.5 2.5', 1.6),
   plein: trait(20, 'M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5'),
   gauche: trait(20, 'M12.5 4l-6 6 6 6', 1.8),
   droite: trait(20, 'M7.5 4l6 6-6 6', 1.8),
@@ -155,7 +164,7 @@ function aller(nouvelle) {
 function vueMur() {
   const file = fileDuJour();
   const n = file.cartes.length;
-  const filtrees = ordre.map(carte).filter(Boolean).filter((c) => filtre === 'tout' || c.question === filtre);
+  const filtrees = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
   const cartes = filtrees.filter((c) => imageDe(c));
   const sans = filtrees.filter((c) => !imageDe(c));
   const puce = (id, texte) => `<button type="button" class="puce" data-filtre="${id}" aria-pressed="${filtre === id}">${texte}</button>`;
@@ -164,7 +173,7 @@ function vueMur() {
     const du = estDuJour(c.id, file);
     return `<button type="button" class="tuile ${c.forme === 'tondo' ? 'tuile-tondo' : ''}" data-ouvrir="${c.id}" aria-label="${du ? 'À réviser aujourd\'hui. ' : ''}${ech(c.alt || 'Œuvre')}">
       <img src="${ech(img.src)}" alt="" loading="lazy" style="aspect-ratio:${img.ratio}">
-      ${du ? '<span class="etiquette">du jour</span>' : ''}</button>`;
+      ${du ? `<span class="etiquette">${OLIVE()}du jour</span>` : ''}</button>`;
   }).join('');
   const duJour = n > 0
     ? `<button type="button" class="du-jour" data-action="seance">${n} du jour<span class="cache"> : commencer la révision, environ ${minutesPour(n)} min</span></button>`
@@ -191,7 +200,7 @@ function vueMur() {
     <header class="mur-tete">
       <h1 class="marque">MAYART</h1>
       <div class="mur-actions">${duJour}
-        <button type="button" class="icone" data-action="melanger" aria-label="Mélanger les œuvres">${ICONES.melange}</button></div>
+</div>
     </header>
     <div class="puces" role="group" aria-label="Filtrer par question du programme">${puce('tout', 'Tout')}${puce('autoportrait', 'Autoportrait')}${puce('figurations', 'Figurations')}</div>
     ${info}
@@ -218,16 +227,15 @@ function demarrerSeance(premiere) {
   aller({ ...seanceVide(), id: suivante.id, total: file.length });
 }
 // Séance libre (tag, programme, aléatoire) : une liste choisie par la personne. Chaque note compte pour le planificateur.
-function demarrerSeanceLibre(ids, { dansLOrdre = false } = {}) {
+function demarrerSeanceLibre(ids) {
   fermerToast();
-  const dispo = ids.filter((id) => imageDe(carte(id)));
-  const liste = dansLOrdre ? dispo : melanger(dispo);
+  const liste = ids.filter((id) => imageDe(carte(id)));
   if (!liste.length) return toast('Aucune œuvre avec image dans cette sélection', false);
   aller({ ...seanceVide(), libre: true, liste, id: liste[0], total: liste.length });
 }
 function resteDeLaSeance() { return vue.libre ? vue.liste.length : fileDuJour().cartes.length; }
 function listeFeuilleter() {
-  return ordre.map(carte).filter(Boolean).filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
+  return ordreDeBase().filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
 }
 
 // Les tags de l'œuvre, sur sa fiche : ceux ajoutés à la main d'abord, puis ceux déduits de la fiche.
@@ -523,7 +531,6 @@ function supprimerCarte() {
   delete donnees.etats[id]; delete donnees.tags[id]; delete donnees.images[id]; delete imagesDeSession[id];
   if (baseImages) oublierImage(id).catch(() => {});
   cacheTags.delete(id);
-  ordre = ordre.filter((x) => x !== id);
   enregistrer(donnees);
   derniereNote = null; // l'annulation d'une note ne doit pas ramener une œuvre supprimée
   document.querySelector('.feuille')?.remove();
@@ -591,10 +598,11 @@ function vueFin() {
   return `<main class="fin">
     <h1 class="marque">MAYART</h1>
     <div class="fin-corps">
-      <p class="sur">Séance terminée</p>
+      <p class="sur">Séance finie</p>
       <h2 class="chiffre" tabindex="-1" data-focus>${vue.revues}</h2>
       <p class="sous">réponse${vue.revues > 1 ? 's' : ''} en ${duree}</p>
       <dl class="fiche-fin">${ligne('revoir')}${ligne('difficile')}${ligne('su')}${ligne('facile')}</dl>
+      <p class="cornichon">${VERRE}<span>Un verre de jus de cornichon, c'est mérité.</span></p>
       <p class="sous">${encore ? `Il reste ${pluriel(encore, 'œuvre')} du jour.` : demain ? `Demain : ${demain} œuvre${demain > 1 ? 's' : ''} prévue${demain > 1 ? 's' : ''}.` : 'Rien de prévu demain pour l\'instant.'}</p>
     </div>
     <button type="button" class="principal" data-action="mur"><span>Revenir au mur</span></button>
@@ -645,14 +653,10 @@ function vueRevisions() {
 function reviser(choix) {
   const [mode, ...reste] = choix.split(':');
   const valeur = reste.join(':');
-  const cartes = avecImage();
-  if (mode === 'tag') return demarrerSeanceLibre(cartes.filter((c) => tagsDe(c).some((t) => memeTag(t, valeur))).map((c) => c.id));
-  if (mode === 'programme') {
-    const rangs = Object.keys(QUESTIONS);
-    const ordonnees = [...cartes].sort((a, b) => rangs.indexOf(a.question) - rangs.indexOf(b.question) || annee(a) - annee(b));
-    return demarrerSeanceLibre(ordonnees.map((c) => c.id), { dansLOrdre: true });
-  }
-  return demarrerSeanceLibre(melanger(cartes.map((c) => c.id)).slice(0, TAILLE_HASARD));
+  // Tag et Programme suivent l'ordre du mur ; seul Aléatoire mélange.
+  if (mode === 'tag') return demarrerSeanceLibre(ordreDeBase().filter((c) => tagsDe(c).some((t) => memeTag(t, valeur))).map((c) => c.id));
+  if (mode === 'programme') return demarrerSeanceLibre(ordreDeBase().map((c) => c.id));
+  return demarrerSeanceLibre(melanger(avecImage().map((c) => c.id)).slice(0, TAILLE_HASARD));
 }
 
 // ---------- Quiz ----------
@@ -665,7 +669,7 @@ function feuilleNiveauQuiz() {
       <h2 id="titre-feuille" tabindex="-1">Quiz</h2>
       <ul class="niveaux">
         <li><button type="button" class="niveau niveau-facile" data-niveau="facile"><b>Facile</b><span>Quatre réponses, tu choisis la bonne.</span></button></li>
-        <li><button type="button" class="niveau niveau-difficile" data-niveau="difficile"><b>Difficile</b><span>Tu écris la réponse. Une petite faute d'orthographe passe, une erreur sur le fond non.</span></button></li>
+        <li><button type="button" class="niveau niveau-difficile" data-niveau="difficile"><b>Difficile ${PIMENT}</b><em>Version Red Hot</em><span>Tu écris la réponse. Une petite faute d'orthographe passe, une erreur sur le fond non.</span></button></li>
       </ul>
       <button type="button" class="secondaire" data-action="fermer-feuille">Fermer</button>
     </div>`;
@@ -1017,7 +1021,6 @@ async function enregistrerBrouillon() {
   donnees.ajoutees.push(nouvelle);
   donnees.supprimees = donnees.supprimees.filter((x) => x !== id);
   donnees.etats[id] = plan.etatNeuf(new Date());
-  ordre.unshift(id);
   recherche = '';
   enregistrer(donnees);
   const gardee = image ? await garderImageDe(id, image) : true;
@@ -1068,7 +1071,6 @@ document.addEventListener('click', (ev) => {
   }
   const actions = {
     seance: () => demarrerSeance(),
-    melanger: () => { ordre = melanger(ordre); afficher(); dire('Œuvres mélangées'); },
     retourner,
     fermer: () => { fermerToast(); aller({ nom: 'mur' }); },
     mur: () => aller({ nom: 'mur' }),
@@ -1226,6 +1228,25 @@ function finDeGeste(ev) {
 }
 document.addEventListener('pointerup', finDeGeste);
 document.addEventListener('pointercancel', finDeGeste);
+
+// Appui long sur le nom Mayart : une olive traverse l'écran en roulant. Sans animation si l'appareil le demande.
+let appuiLogo = null;
+function faireRoulerUneOlive() {
+  if (document.querySelector('.olive-roule')) return;
+  const o = document.createElement('div');
+  o.className = 'olive-roule';
+  o.innerHTML = OLIVE();
+  document.body.appendChild(o);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { o.classList.add('olive-immobile'); setTimeout(() => o.remove(), 1600); return; }
+  o.addEventListener('animationend', () => o.remove(), { once: true });
+}
+document.addEventListener('pointerdown', (ev) => {
+  if (!ev.target.closest('.marque')) return;
+  clearTimeout(appuiLogo);
+  appuiLogo = setTimeout(faireRoulerUneOlive, 600);
+});
+for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'scroll']) document.addEventListener(type, () => clearTimeout(appuiLogo), { passive: true, capture: true });
+document.addEventListener('contextmenu', (ev) => { if (ev.target.closest('.marque')) ev.preventDefault(); });
 
 // Filet de sécurité : juste après un glissement rapide, Chrome n'émet pas le clic du toucher suivant.
 // Un toucher net sur un bouton doit toujours agir : si aucun clic ne suit, on le déclenche, une seule fois.
