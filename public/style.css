@@ -359,6 +359,8 @@ body:has(.carte) .toast { bottom: auto; top: calc(3.75rem + var(--haut)); }
 .fin { min-height: 100dvh; display: flex; flex-direction: column; max-width: 35rem; margin: 0 auto; padding: calc(var(--e5) + var(--haut)) 1.25rem calc(var(--e4) + var(--bas)); }
 .fin-corps { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: var(--e6) 0; }
 .sur { color: var(--texte2); }
+.reconnue { display: flex; align-items: center; gap: var(--e3); margin-top: var(--e3); padding: var(--e2) var(--e3); background: var(--beurre); border-radius: var(--r2); font-size: .875rem; line-height: 1.35; }
+.reconnue img { flex: none; width: 3.5rem; height: 3.5rem; object-fit: cover; border-radius: var(--r1); }
 .cornichon { display: flex; align-items: center; gap: var(--e2); margin-top: var(--e4); font-weight: 600; }
 .cornichon .verre { flex: none; width: 2rem; height: 2rem; color: var(--texte); }
 .olive { flex: none; width: 1.125rem; height: .75rem; }

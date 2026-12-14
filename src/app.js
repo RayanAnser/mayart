@@ -150,7 +150,7 @@ function navigation(actif) {
 
 function afficher() {
   document.querySelector('.feuille')?.remove();
-  const rendu = { mur: vueMur, carte: vueCarte, fin: vueFin, revisions: vueRevisions, quiz: vueQuiz, ajouter: vueAjouter, confirmer: vueConfirmer, validation: vueValidation }[vue.nom];
+  const rendu = { mur: vueMur, carte: vueCarte, fin: vueFin, revisions: vueRevisions, quiz: vueQuiz, ajouter: vueAjouter, confirmer: vueConfirmer, validation: vueValidation, reconnaissance: vueReconnaissance }[vue.nom];
   racine.innerHTML = rendu();
   racine.dataset.vue = vue.nom;
   apostrophes(racine);
@@ -925,6 +925,7 @@ function vueConfirmer() {
   return `<main class="page">
     <h1 class="marque">MAYART</h1>
     <h2 class="page-titre" tabindex="-1" data-focus>C'est bien cette œuvre ?</h2>
+    ${b.reconnue ? `<div class="reconnue">${b.photo && b.image !== b.photo.src ? `<img src="${ech(b.photo.src)}" alt="Ta photo">` : ''}<p>${ech(b.reconnue)}</p></div>` : ''}
     ${image}
     <div class="confirmer">
       <p class="artiste">${ech(c.artiste)}</p>
@@ -954,6 +955,7 @@ function vueValidation() {
     <h2 class="page-titre" tabindex="-1" data-focus>${b.source ? 'Corriger la fiche' : 'Ta nouvelle œuvre'}</h2>
     <p class="legende">${b.source ? 'Corrige ce qui doit l\'être : une erreur apprise se paie le jour de l\'écrit.' : 'L\'artiste et le titre suffisent pour commencer. Le reste peut attendre.'}</p>
     ${img}
+    ${b.reconnue ? `<p class="doute-note">${ICONES.doute} ${ech(b.reconnue)}</p>` : ''}
     <form class="formulaire" data-formulaire>
       ${champ('artiste', 'Artiste', 'required autocomplete="off"')}
       ${champ('titre', 'Titre', 'required autocomplete="off"')}
@@ -1003,6 +1005,53 @@ function lireBrouillon() {
 
 // Une image trouvée sur le web est téléchargée dès l'écran de confirmation, pour être gardée sur l'appareil.
 const estDuWeb = (adresse) => /^https?:/.test(adresse || '');
+// ---------- Partir d'une photo : le serveur demande à Claude de quelle œuvre il s'agit ----------
+// Puis la fiche vient de Wikidata, comme pour une recherche, et la personne confirme. Si rien n'est reconnu
+// (ou sans serveur, sur une page statique), on garde la photo et la fiche se remplit à la main.
+const PATIENCE_RECONNAISSANCE = 45000;
+function vueReconnaissance() {
+  return `<main class="page">
+    <h1 class="marque">MAYART</h1>
+    <h2 class="page-titre" tabindex="-1" data-focus>Je regarde ta photo…</h2>
+    <div class="apercu-recto"><img src="${ech(vue.photo.src)}" alt="Ta photo"></div>
+    <p class="legende" role="status" aria-busy="true">Je cherche de quelle œuvre il s'agit, puis sa fiche. Quelques secondes.</p>
+    <button type="button" class="secondaire" data-action="remplir-moi-meme">Remplir la fiche moi-même</button>
+  </main>`;
+}
+const brouillonPhoto = (photo, champs = {}) => ({ question: filtre === 'figurations' ? 'figurations' : 'autoportrait', doutes: {}, image: photo.src, ratio: photo.ratio, ...champs });
+async function reconnaitrePhoto(photo) {
+  const jeton = Symbol('reconnaissance');
+  aller({ nom: 'reconnaissance', photo, jeton });
+  const encore = () => vue.nom === 'reconnaissance' && vue.jeton === jeton;
+  let r = null;
+  const controleur = new AbortController();
+  const patience = setTimeout(() => controleur.abort(), PATIENCE_RECONNAISSANCE);
+  try {
+    const reponse = await fetch('api/reconnaitre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: photo.src }), signal: controleur.signal });
+    if (reponse.ok) r = await reponse.json();
+  } catch { r = null; } finally { clearTimeout(patience); }
+  if (!encore()) return;
+  if (!r?.trouve) {
+    aller({ nom: 'validation', brouillon: brouillonPhoto(photo) });
+    return toast(r ? 'Je n\'ai pas reconnu cette œuvre. Remplis la fiche, ta photo est gardée.' : 'La reconnaissance n\'est pas disponible ici. Remplis la fiche, ta photo est gardée.', false);
+  }
+  const nom = `${r.artiste} ${r.titre}`;
+  let fiche = null;
+  try { fiche = (await chercherSurLeWeb(nom)).resultats[0] || null; } catch { fiche = null; }
+  if (!encore()) return;
+  recherche = nom;
+  const reconnue = `Reconnue d'après ta photo : ${r.artiste}, ${r.titre}. Vérifie que c'est la bonne œuvre.`;
+  if (fiche && !carteDuMur(fiche)) {
+    const b = { ...fiche, doutes: { ...fiche.doutes }, photo, reconnue };
+    if (!b.image) Object.assign(b, { image: photo.src, ratio: photo.ratio });
+    preparerImage(b);
+    return aller({ nom: 'confirmer', brouillon: b });
+  }
+  if (fiche) { aller({ nom: 'ajouter' }); return toast(`${r.titre} est déjà sur le mur`, false); }
+  // Pas de fiche trouvée sur le web : ce que Claude a reconnu, à vérifier, avec la photo.
+  aller({ nom: 'validation', brouillon: brouillonPhoto(photo, { artiste: r.artiste, titre: r.titre, date: r.date, reconnue }) });
+}
+
 function preparerImage(b) {
   if (!estDuWeb(b.image) || b.attente) return;
   b.attente = telecharger(b.image).then(lireImage).then((image) => { b.locale = image; }).catch(() => {});
@@ -1093,6 +1142,7 @@ document.addEventListener('click', (ev) => {
     tags: () => { feuilleTags(); document.getElementById('titre-feuille').focus(); },
     'choisir-tag': feuilleChoixTag,
     'fermer-feuille': fermerFeuille,
+    'remplir-moi-meme': () => aller({ nom: 'validation', brouillon: brouillonPhoto(vue.photo) }),
     melanger: () => { ordreMelange = melanger(toutesLesCartes().map((c) => c.id)); afficher(); dire('Œuvres mélangées'); },
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
@@ -1118,10 +1168,9 @@ document.addEventListener('change', async (ev) => {
     return;
   }
   if ('photo' in el.dataset && el.files[0]) {
-    try {
-      const i = await lireImage(el.files[0]);
-      aller({ nom: 'validation', brouillon: { question: filtre === 'figurations' ? 'figurations' : 'autoportrait', doutes: {}, image: i.src, ratio: i.ratio } });
-    } catch { toast('Cette image n\'a pas pu être lue', false); }
+    let i;
+    try { i = await lireImage(el.files[0]); } catch { toast('Cette image n\'a pas pu être lue', false); return; }
+    reconnaitrePhoto(i);
     return;
   }
   if ('imageBrouillon' in el.dataset && el.files[0]) {

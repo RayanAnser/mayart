@@ -328,7 +328,7 @@ if (veut('web')) {
     Q673984: { id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [o('Q159907')], P571: [an(1967)], P2048: [cm(243.9)], P2049: [cm(242.5)], P186: [o('Q207849'), o('Q12321255')], P195: [o('Q430682')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } },
     Q9000001: { id: 'Q9000001', labels: { en: { value: 'School of Beauty, School of Culture' } }, claims: { P170: [o('Q1')], P571: [an(2012)], P195: [o('Q2')] }, sitelinks: {} },
   };
-  const RECHERCHES = { rembrant: [], rembrandt: ['Q219831', 'Q3630743'], 'hockney splash': ['Q673984'], 'kerry james marshall': ['Q9000001'] };
+  const RECHERCHES = { 'rembrandt ronde nuit': ['Q219831'], rembrant: [], rembrandt: ['Q219831', 'Q3630743'], 'hockney splash': ['Q673984'], 'kerry james marshall': ['Q9000001'] };
   const appels = [];
   const fauxWeb = (lent = 0) => async (p) => {
     await p.route(WIKIMEDIA, async (route) => {
@@ -388,6 +388,19 @@ if (veut('web')) {
   await p.tap('.nav-plus'); await p.waitForSelector('[data-recherche]');
   await p.fill('[data-recherche]', 'rembrandt'); await p.waitForSelector('[data-resultat="wd-Q219831"]');
   console.log('« rembrandt », œuvre déjà ajoutée et doublon du catalogue :', await etat());
+  // Partir d'une photo : le serveur (simulé ici) reconnaît l'œuvre, puis la fiche vient de Wikidata.
+  await p.evaluate((c) => { const d = JSON.parse(localStorage.getItem(c)); d.ajoutees = d.ajoutees.filter((x) => !/Q219831/.test(JSON.stringify(x))); localStorage.setItem(c, JSON.stringify(d)); }, CLE);
+  await p.goto(URL + '#ajouter'); await p.reload(); await p.waitForSelector('[data-photo]');
+  let reponseIA = { trouve: true, artiste: 'Rembrandt', titre: 'La Ronde de nuit', date: '1642', certitude: 'haute' };
+  await p.route('**/api/reconnaitre', async (route) => { await new Promise((r) => setTimeout(r, 400)); route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reponseIA) }); });
+  await p.setInputFiles('[data-photo]', '/tmp/shots/photo-test.png'); await p.waitForSelector('.page-titre'); await shot(p, 'photo-reconnaissance');
+  console.log('photo, attente :', await p.evaluate(() => document.querySelector('.page-titre').textContent));
+  await p.waitForSelector('.reconnue', { timeout: 8000 }); await shot(p, 'photo-reconnue');
+  console.log('photo reconnue :', await p.evaluate(() => `${document.querySelector('.page-titre').textContent} | ${document.querySelector('.confirmer .artiste').textContent}, ${document.querySelector('.confirmer .titre').textContent} | ${document.querySelector('.reconnue').textContent.trim()} | vignette ${!!document.querySelector('.reconnue img')}`));
+  reponseIA = { trouve: false, artiste: '', titre: '', date: '', certitude: 'faible' };
+  await clic(p, '[data-action="annuler-ajout"]'); await p.waitForSelector('[data-photo]', { state: 'attached' });
+  await p.setInputFiles('[data-photo]', '/tmp/shots/photo-test.png'); await p.waitForSelector('.formulaire', { timeout: 8000 });
+  console.log('photo non reconnue :', await p.evaluate(() => `${document.querySelector('.page-titre').textContent} | ${document.querySelector('.toast')?.textContent}`));
   await p.context().close();
 
   // Web lent puis coupé en route : la recherche abandonne et le dit.
