@@ -4,6 +4,7 @@ import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
 import { chercherSurLeWeb, telecharger } from './web.js';
+import { choisirFiche, recherchesPour } from './photo.js';
 import { lireImages, garderImage, oublierImage } from './images.js';
 import { charger, enregistrer, rangerLesImagesAPart } from './store.js';
 import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag } from './tags.js';
@@ -1051,13 +1052,13 @@ async function reconnaitrePhoto(photo) {
     const pourquoi = r ? 'Je n\'ai pas reconnu cette œuvre.' : PANNES[panne] || 'La reconnaissance n\'est pas disponible sur cette version de l\'app.';
     return toast(`${pourquoi} Remplis la fiche, ta photo est gardée.`, false);
   }
-  // Wikidata cherche mieux sans les précisions entre parenthèses (« autoportrait présumé »…).
-  const titre = r.titre.replace(/\s*\([^)]*\)/g, '').trim() || r.titre;
-  const nom = `${r.artiste} ${titre}`;
+  // La fiche Wikidata n'est retenue que si l'artiste et l'année concordent avec ce que Claude a reconnu.
+  const essais = recherchesPour(r);
+  const nom = essais[0];
   let fiche = null;
-  for (const essai of [nom, titre]) {
-    try { fiche = (await chercherSurLeWeb(essai)).resultats[0] || null; } catch { fiche = null; break; }
-    if (fiche) break;
+  for (const essai of essais) {
+    try { fiche = choisirFiche(r, (await chercherSurLeWeb(essai)).resultats); } catch { fiche = null; break; }
+    if (fiche || !encore()) break;
   }
   if (!encore()) return;
   recherche = nom;
@@ -1070,7 +1071,7 @@ async function reconnaitrePhoto(photo) {
   }
   if (fiche) { aller({ nom: 'ajouter' }); return toast(`${r.titre} est déjà sur le mur`, false); }
   // Pas de fiche trouvée sur le web : ce que Claude a reconnu, à vérifier, avec la photo.
-  aller({ nom: 'validation', brouillon: brouillonPhoto(photo, { artiste: r.artiste, titre: r.titre, date: r.date, reconnue }) });
+  aller({ nom: 'validation', brouillon: brouillonPhoto(photo, { artiste: r.artiste, titre: r.titre, date: r.date, lieu: r.lieu || undefined, reconnue }) });
 }
 
 function preparerImage(b) {

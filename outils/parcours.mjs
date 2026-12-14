@@ -392,7 +392,7 @@ if (veut('web')) {
   // Partir d'une photo : le serveur (simulé ici) reconnaît l'œuvre, puis la fiche vient de Wikidata.
   await p.evaluate((c) => { const d = JSON.parse(localStorage.getItem(c)); d.ajoutees = d.ajoutees.filter((x) => !/Q219831/.test(JSON.stringify(x))); localStorage.setItem(c, JSON.stringify(d)); }, CLE);
   await p.goto(URL + '#ajouter'); await p.reload(); await p.waitForSelector('[data-photo]');
-  let reponseIA = { trouve: true, artiste: 'Rembrandt', titre: 'La Ronde de nuit', date: '1642', certitude: 'haute' };
+  let reponseIA = { trouve: true, artiste: 'Rembrandt', titre: 'La Ronde de nuit', titreOriginal: 'De Nachtwacht', date: '1642', lieu: 'Amsterdam, Rijksmuseum', certitude: 'haute' };
   await p.route('**/api/reconnaitre', async (route) => { await new Promise((r) => setTimeout(r, 400)); route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reponseIA) }); });
   await p.setInputFiles('[data-photo]', '/tmp/shots/photo-test.png'); await p.waitForSelector('.page-titre'); await shot(p, 'photo-reconnaissance');
   console.log('photo, attente :', await p.evaluate(() => document.querySelector('.page-titre').textContent));
