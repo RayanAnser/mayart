@@ -12,6 +12,7 @@
   --texte2: #5A5170;
   --action: #A4E4CD;        /* aplat menthe de l'action principale */
   --sur-action: #0E3B2E;
+  --alerte: #9B2C2C; /* suppression : blanc dessus 7,6:1 */
   --mesure: #0B6B73;        /* texte et traits de mesure : 4,5:1 au moins sur la carte */
   --trait: #D8CFE6;
   --filet: rgba(37, 30, 53, .14);
@@ -66,6 +67,12 @@ a { color: inherit; }
   width: 100%; min-height: 3rem; margin-top: var(--e3); padding: var(--e2) var(--e4);
   background: transparent; border: 1px solid var(--contour); border-radius: var(--r2); font-weight: 600; text-align: center;
 }
+.danger {
+  display: flex; align-items: center; justify-content: center; gap: var(--e2);
+  width: 100%; min-height: 3rem; margin-top: var(--e5); padding: var(--e2) var(--e4);
+  background: var(--alerte); color: #fff; border: 0; border-radius: var(--r2); font-weight: 600;
+}
+.feuille-corps .danger + .secondaire { margin-top: var(--e2); }
 .secondaire-discret { border-color: transparent; color: var(--texte2); text-decoration: underline; text-underline-offset: 3px; }
 .icone { width: 2.75rem; height: 2.75rem; display: grid; place-items: center; background: none; border: 0; border-radius: 50%; color: var(--texte); }
 
