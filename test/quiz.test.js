@@ -125,3 +125,24 @@ test('quiz difficile : seulement des questions qu\'on sait juger', () => {
     }
   }
 });
+
+test('une réponse plus complète que la fiche est acceptée, sauf si elle mélange avec une autre œuvre', () => {
+  const autres = ['Albrecht Dürer', 'Jan van Eyck'];
+  assert.deepEqual(juger('Rembrandt van Rijn', 'Rembrandt', 'artiste', autres), { verdict: 'juste', raison: 'plus' });
+  assert.deepEqual(juger('Rembrant van Rijn', 'Rembrandt', 'artiste', autres), { verdict: 'presque', raison: 'plus' });
+  assert.equal(juger('Rembrandt Durer', 'Rembrandt', 'artiste', autres).verdict, 'faux');
+  assert.deepEqual(juger('National Gallery of London', 'Londres, National Gallery', 'lieu', ['Paris, musée du Louvre']), { verdict: 'juste', raison: 'plus' });
+  assert.equal(juger('Louvre National Gallery', 'Londres, National Gallery', 'lieu', ['Paris, musée du Louvre']).verdict, 'faux');
+  assert.equal(juger('Picasso', 'Rembrandt', 'artiste', autres).verdict, 'faux');
+  assert.equal(juger('Jan', 'Jan van Eyck', 'artiste').verdict, 'faux');
+});
+
+test('titre : des mots en plus ne passent que si tout le titre de la fiche y est', () => {
+  assert.deepEqual(juger('L’Homme au turban rouge, autoportrait', 'L’Homme au turban rouge', 'titre'), { verdict: 'juste', raison: 'plus' });
+  assert.equal(verdict('homme au chapeau rouge', 'L’Homme au turban rouge', 'titre'), 'faux');
+});
+
+test('lieu : la ville et le musée de la fiche, tapés ensemble, ne comptent pas comme mots en plus', () => {
+  assert.deepEqual(juger('Paris, musée d’Orsay', 'Paris, musée d’Orsay', 'lieu'), { verdict: 'juste' });
+  assert.deepEqual(juger('Washington, National Gallery', 'Washington, National Gallery of Art', 'lieu'), { verdict: 'juste' });
+});

@@ -710,7 +710,7 @@ function repondreLibre(passer = false) {
   const champ = racine.querySelector('[data-quiz-reponse]');
   const tape = passer ? '' : champ.value.trim();
   if (!passer && !tape) { champ.focus(); return; }
-  const { verdict, raison } = passer ? { verdict: 'faux' } : juger(tape, q.bonne, q.type);
+  const { verdict, raison } = passer ? { verdict: 'faux' } : juger(tape, q.bonne, q.type, [...new Set(toutesLesCartes().map((x) => x[TYPES[q.type].champ]).filter((v) => v && v !== q.bonne))]);
   const juste = verdict !== 'faux';
   vue.reponse = tape;
   if (juste) vue.bonnes += 1; else vue.ratees.push(q.id);
@@ -718,7 +718,8 @@ function repondreLibre(passer = false) {
   racine.querySelector('.quiz-libre').dataset.verdict = verdict;
   racine.querySelector('.quiz-libre [type="submit"]').disabled = true;
   const bonne = `<b>${ech(q.bonne)}</b>`;
-  const texte = verdict === 'juste' ? `${ICONES.coche} Juste.`
+  const texte = raison === 'plus' ? `${ICONES.coche} Juste${verdict === 'presque' ? ", à une faute d'orthographe près" : ''}, et plus complet que la fiche, qui dit : ${bonne}.`
+    : verdict === 'juste' ? `${ICONES.coche} Juste.`
     : verdict === 'presque' ? `${ICONES.coche} Juste, à une faute d'orthographe près. On écrit : ${bonne}.`
       : passer ? `La réponse : ${bonne}.`
         : raison === 'ville' ? `${ICONES.petiteCroix} C'est la bonne ville, mais il fallait le musée : ${bonne}.`

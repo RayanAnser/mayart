@@ -66,7 +66,7 @@ function permis(mot) {
 const motsUtiles = (texte) => normaliser(texte).split(' ').filter((m) => m && !MOTS_VIDES.has(m));
 
 // Rapproche chaque mot tapé d'un mot attendu (ou de deux mots attendus collés : « lebrun » pour « le brun »).
-// Renvoie les indices des mots attendus couverts, et si tout est écrit exactement, ou null si un mot tapé ne va nulle part.
+// Renvoie les indices des mots attendus couverts, si tout est écrit exactement, et les mots tapés en plus.
 function rapprocher(tapes, attendus, brut) {
   const candidats = attendus.map((m, i) => ({ mot: m, couvre: [i] }));
   const tous = normaliser(brut).split(' ').filter(Boolean);
@@ -75,18 +75,18 @@ function rapprocher(tapes, attendus, brut) {
     const couvre = [tous[i], tous[i + 1]].map((m) => attendus.indexOf(m)).filter((k) => k >= 0);
     if (couvre.length) candidats.push({ mot: colle, couvre });
   }
-  const couverts = new Set(); let exact = true;
+  const couverts = new Set(); let exact = true; const enPlus = [];
   for (const t of tapes) {
     let meilleur = null;
     for (const c of candidats) {
       const e = ecart(t, c.mot);
       if (e <= permis(c.mot) && (!meilleur || e < meilleur.e)) meilleur = { e, c };
     }
-    if (!meilleur) return null;
+    if (!meilleur) { enPlus.push(t); continue; }
     if (meilleur.e > 0) exact = false;
     meilleur.c.couvre.forEach((k) => couverts.add(k));
   }
-  return { couverts, exact };
+  return couverts.size ? { couverts, exact, enPlus } : null;
 }
 
 const ANNEE = /\b(\d{3,4})\b/g;
@@ -97,8 +97,16 @@ export function bornesDeDate(texte) {
   return [Math.min(...annees), Math.max(...annees)];
 }
 
+// Un mot tapé en plus est accepté (« Rembrandt van Rijn » pour « Rembrandt ») : la réponse est plus complète
+// que la fiche. Sauf s'il appartient à la réponse d'une autre œuvre (`autres`) : « Rembrandt Dürer » reste faux.
+const contredit = (enPlus, autres, attendus) => {
+  const ailleurs = new Set(autres.flatMap(motsUtiles).filter((m) => !attendus.includes(m)));
+  return enPlus.some((t) => [...ailleurs].some((m) => ecart(t, m) <= permis(m)));
+};
+
 // verdict : « juste » (écrit exactement), « presque » (juste, à une faute d'orthographe près), « faux ».
-export function juger(reponse, attendu, type) {
+// raison « plus » : juste, avec des mots que la fiche n'a pas.
+export function juger(reponse, attendu, type, autres = []) {
   const tape = String(reponse ?? '').trim();
   if (!tape) return { verdict: 'faux', raison: 'vide' };
   if (type === 'date') {
@@ -118,6 +126,9 @@ export function juger(reponse, attendu, type) {
     if (!mots.length) continue;
     const r = rapprocher(tapes, mots, texte);
     if (!r) continue;
+    // La ville tapée avec le musée n'est pas un mot en plus : elle est sur la fiche.
+    const fiche = motsUtiles(attendu);
+    r.enPlus = r.enPlus.filter((t) => !fiche.some((m) => ecart(t, m) <= permis(m)));
     let suffit;
     if (type === 'artiste') {
       // Le prénom seul ne suffit pas ; le nom (ou n'importe quel mot du nom autre que le prénom) oui.
@@ -125,11 +136,15 @@ export function juger(reponse, attendu, type) {
     } else {
       const chiffres = mots.filter((m) => /\d/.test(m));
       suffit = chiffres.every((m) => tapes.includes(m)) && r.couverts.size / mots.length >= 0.6;
+      // Avec des mots en plus, la réponse doit contenir toute la fiche : « homme au chapeau rouge » reste faux.
+      if (r.enPlus.length) suffit = suffit && motsUtiles(cible).every((m) => r.couverts.has(mots.indexOf(m)));
       if (type === 'lieu' && texte === attendu) suffit = suffit && motsUtiles(cible).some((m) => r.couverts.has(mots.indexOf(m)));
     }
-    if (suffit) return { verdict: r.exact ? 'juste' : 'presque' };
+    if (suffit && r.enPlus.length && contredit(r.enPlus, autres, motsUtiles(attendu))) return { verdict: 'faux', raison: 'fond' };
+    if (suffit) return r.enPlus.length ? { verdict: r.exact ? 'juste' : 'presque', raison: 'plus' } : { verdict: r.exact ? 'juste' : 'presque' };
   }
-  if (type === 'lieu' && parties.length > 1 && rapprocher(tapes, motsUtiles(parties[0]), parties[0])) return { verdict: 'faux', raison: 'ville' };
+  const ville = type === 'lieu' && parties.length > 1 && rapprocher(tapes, motsUtiles(parties[0]), parties[0]);
+  if (ville && !ville.enPlus.length) return { verdict: 'faux', raison: 'ville' };
   return { verdict: 'faux', raison: 'fond' };
 }
 
