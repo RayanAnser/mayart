@@ -4,8 +4,8 @@ import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
 import { chercherSurLeWeb, telecharger } from './web.js';
-import { lireImages, garderImage, viderImages } from './images.js';
-import { charger, enregistrer, reinitialiser, rangerLesImagesAPart } from './store.js';
+import { lireImages, garderImage } from './images.js';
+import { charger, enregistrer, rangerLesImagesAPart } from './store.js';
 import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag } from './tags.js';
 
 const SECONDES_PAR_CARTE = 22;
@@ -587,28 +587,16 @@ function vueRevisions() {
     const j = Math.ceil((new Date(`${donnees.reglages.examen}T00:00:00`).getTime() - Date.now()) / 86400000);
     examen = `<p class="examen">${j > 0 ? `Écrit dans ${pluriel(j, 'jour')}.` : j === 0 ? 'L\'écrit est aujourd\'hui.' : 'La date de l\'écrit est passée.'}</p>`;
   }
-  const option = (v) => `<option value="${v}" ${Math.abs(donnees.reglages.retention - v) < 0.001 ? 'selected' : ''}>${Math.round(v * 100)} %</option>`;
-  return `<main class="page">
+  return `<main class="page page-revisions">
     <h1 class="marque">MAYART</h1>
     <h2 class="page-titre" tabindex="-1" data-focus>Révisions</h2>
     ${examen}
     <ul class="modes">
-      ${mode('tag', 'data-action="choisir-tag"', 'Tag', 'Un artiste, un siècle, une technique : entre un tag ou choisis-le.', 'À toi de choisir')}
-      ${mode('programme', 'data-revision="programme"', 'Programme', 'Toutes les œuvres, question par question, de la plus ancienne à la plus récente.', `${pluriel(n, 'œuvre')}, ${minutesPour(n)} min`)}
-      ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort dans tout le mur.`, `${minutesPour(tirage)} min`)}
-      ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Artiste, titre, date ou lieu : au choix parmi quatre, ou à écrire toi-même.', `${pluriel(questions, 'question')}`)}
+      ${mode('tag', 'data-action="choisir-tag"', 'Tag', 'Un artiste, un siècle, une technique.', 'À toi de choisir')}
+      ${mode('programme', 'data-revision="programme"', 'Programme', 'Toutes les œuvres, dans l\'ordre du programme.', `${pluriel(n, 'œuvre')}, ${minutesPour(n)} min`)}
+      ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort.`, `${minutesPour(tirage)} min`)}
+      ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Quatre choix, ou la réponse à écrire.', `${pluriel(questions, 'question')}`)}
     </ul>
-    <p class="legende">Tag, Programme et Aléatoire : chaque note compte, la prochaine révision de l'œuvre est recalculée. Le quiz ne change rien au calendrier.</p>
-    <details class="bloc reglages" ${vue.reglagesOuverts ? 'open' : ''}>
-      <summary>Réglages</summary>
-      <label>Date de l'écrit<input type="date" data-reglage="examen" value="${ech(donnees.reglages.examen)}"></label>
-      <label>Rétention visée<select data-reglage="retention">${option(0.85)}${option(0.9)}${option(0.95)}</select></label>
-      <p class="legende">Part des œuvres que tu veux encore savoir au moment où elles reviennent. Plus haut : plus de révisions.</p>
-      <label>Nouvelles œuvres par jour<input type="number" inputmode="numeric" min="0" max="50" data-reglage="nouvellesParJour" value="${donnees.reglages.nouvellesParJour}"></label>
-      <button type="button" class="secondaire" data-action="exporter">Copier l'export de mes données</button>
-      <button type="button" class="secondaire" data-action="reinitialiser">Réinitialiser la démonstration</button>
-      <p class="legende" id="retour-reglages" role="status"></p>
-    </details>
   </main>
   <div class="bas">${navigation('revisions')}</div>`;
 }
@@ -1058,33 +1046,12 @@ document.addEventListener('click', (ev) => {
     'confirmer-ajout': enregistrerBrouillon,
     corriger: () => aller({ nom: 'validation', brouillon: vue.brouillon }),
     'annuler-ajout': () => aller({ nom: 'ajouter' }),
-    exporter: async () => {
-      const retour = document.getElementById('retour-reglages');
-      const texte = JSON.stringify({ format: 'mayart-export', version: 1, date: new Date().toISOString(), cartes: toutesLesCartes(), ...donnees }, null, 1);
-      try { await navigator.clipboard.writeText(texte); retour.textContent = `Export copié (${Math.round(texte.length / 1024)} Ko). Colle-le dans une note ou un fichier.`; } catch { retour.textContent = 'La copie a été refusée par le navigateur.'; }
-    },
-    reinitialiser: () => {
-      donnees = reinitialiser(); plan = creerPlanificateur(donnees.reglages); cacheTags.clear();
-      for (const id of Object.keys(imagesDeSession)) delete imagesDeSession[id];
-      if (baseImages) viderImages().catch(() => {});
-      ordre = melanger(toutesLesCartes().map((c) => c.id)); vue.reglagesOuverts = true;
-      afficher();
-      document.getElementById('retour-reglages').textContent = 'Démonstration remise à zéro.';
-    },
   };
   actions[el.dataset.action]?.();
 });
 
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
-  if (el.dataset.reglage) {
-    const cle = el.dataset.reglage;
-    donnees.reglages[cle] = cle === 'examen' ? el.value : cle === 'retention' ? parseFloat(el.value) : Math.max(0, Math.min(50, parseInt(el.value, 10) || 0));
-    plan = creerPlanificateur(donnees.reglages);
-    enregistrer(donnees);
-    vue.reglagesOuverts = true;
-    return afficher();
-  }
   if (el.dataset.image && el.files[0]) {
     let image;
     try { image = await lireImage(el.files[0]); } catch { return toast('Cette image n\'a pas pu être lue', false); }
