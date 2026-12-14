@@ -406,6 +406,20 @@ body:has(.fin) .toast { bottom: calc(5.75rem + var(--bas)); }
 .choix.juste { background: var(--action); border-color: var(--action); color: var(--sur-action); }
 .choix.faux { background: transparent; border-style: dashed; }
 .choix.faux .choix-texte { text-decoration: line-through; }
+.quiz-libre { display: grid; grid-template-columns: 1fr auto; gap: var(--e2); margin-top: var(--e3); }
+.quiz-libre input[readonly] { background: var(--paillasse); border-style: dashed; color: var(--texte2); }
+.quiz-libre[data-verdict="faux"] input { text-decoration: line-through; }
+.quiz-libre [type="submit"]:disabled { opacity: .45; cursor: default; }
+.quiz-verdict { margin-top: var(--e2); font-size: .9375rem; line-height: 1.35; }
+.quiz-verdict:empty { display: none; }
+.quiz-verdict svg { vertical-align: -.0625rem; margin-right: .125rem; }
+.quiz-verdict[data-verdict="juste"], .quiz-verdict[data-verdict="presque"] { padding: .5rem .75rem; background: var(--action); color: var(--sur-action); border-radius: var(--r2); font-weight: 600; }
+.niveaux { display: grid; gap: var(--e2); margin-top: var(--e4); list-style: none; padding: 0; }
+.niveau { display: grid; gap: .1875rem; width: 100%; min-height: 4.5rem; padding: .875rem 1.125rem; text-align: left; border: 1px solid transparent; border-radius: var(--r3); }
+.niveau b { font: 800 1.0625rem/1.2 var(--titre); }
+.niveau span { font-size: .875rem; line-height: 1.35; color: var(--texte2); }
+.niveau-facile { background: var(--menthe); }
+.niveau-difficile { background: var(--peche); }
 .quiz-suite { min-height: 3rem; margin-top: var(--e2); }
 .quiz-suite .principal { min-height: 3rem; }
 
