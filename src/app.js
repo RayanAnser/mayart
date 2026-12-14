@@ -29,12 +29,16 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
-// Le mur garde toujours le même ordre, celui du programme : la question, puis la date de l'œuvre.
-// Seul le mode « Aléatoire » mélange.
+// Ordre de base du mur : par date d'ajout, la plus récente d'abord ; les œuvres de départ ensuite, dans leur ordre.
+// Seuls « Mélanger » (le temps de la visite) et le mode Aléatoire changent cet ordre.
 function ordreDeBase() {
+  return [...donnees.ajoutees].reverse().concat(CARTES.filter((c) => !donnees.supprimees.includes(c.id)));
+}
+// Mode Programme : la question du programme, puis la date de l'œuvre.
+function ordreDuProgramme() {
   const rangs = Object.keys(QUESTIONS);
   const rang = (c) => { const r = rangs.indexOf(c.question); return r < 0 ? rangs.length : r; };
-  return [...toutesLesCartes()].sort((a, b) => rang(a) - rang(b) || annee(a) - annee(b) || a.titre.localeCompare(b.titre, 'fr'));
+  return [...toutesLesCartes()].sort((x, y) => rang(x) - rang(y) || annee(x) - annee(y) || x.titre.localeCompare(y.titre, 'fr'));
 }
 function toutesLesCartes() { return [...CARTES.filter((c) => !donnees.supprimees.includes(c.id)), ...donnees.ajoutees]; }
 function carte(id) { return toutesLesCartes().find((c) => c.id === id); }
@@ -116,6 +120,7 @@ const PIMENT = '<svg class="piment" viewBox="0 0 24 24" aria-hidden="true"><path
 const VERRE = '<svg class="verre" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12l-1.6 17.2a1 1 0 0 1-1 .8H8.6a1 1 0 0 1-1-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7 9.5h10l-1.1 10.3H8.1z" fill="#B9CC6A"/><ellipse cx="12" cy="13.5" rx="1.6" ry="3.4" fill="#5E7A22" transform="rotate(-20 12 13.5)"/></svg>';
 const ICONES = {
   croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
+  melange: trait(22, 'M2 6h4l8 10h5M2 16h4l2.5-3.1M12.5 8.1L14 6h5M16.5 3.5L19 6l-2.5 2.5M16.5 13.5L19 16l-2.5 2.5', 1.6),
   corbeille: trait(20, 'M3.5 5.5h13M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5'),
   petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
   coche: trait(14, 'M2 7.5l3.5 3.5L12 3.5', 1.8),
@@ -164,7 +169,7 @@ function aller(nouvelle) {
 function vueMur() {
   const file = fileDuJour();
   const n = file.cartes.length;
-  const filtrees = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  const filtrees = ordreDuMur().filter((c) => filtre === 'tout' || c.question === filtre);
   const cartes = filtrees.filter((c) => imageDe(c));
   const sans = filtrees.filter((c) => !imageDe(c));
   const puce = (id, texte) => `<button type="button" class="puce" data-filtre="${id}" aria-pressed="${filtre === id}">${texte}</button>`;
@@ -200,7 +205,7 @@ function vueMur() {
     <header class="mur-tete">
       <h1 class="marque">MAYART</h1>
       <div class="mur-actions">${duJour}
-</div>
+        <button type="button" class="icone" data-action="melanger" aria-label="Mélanger les œuvres du mur">${ICONES.melange}</button></div>
     </header>
     <div class="puces" role="group" aria-label="Filtrer par question du programme">${puce('tout', 'Tout')}${puce('autoportrait', 'Autoportrait')}${puce('figurations', 'Figurations')}</div>
     ${info}
@@ -235,7 +240,7 @@ function demarrerSeanceLibre(ids) {
 }
 function resteDeLaSeance() { return vue.libre ? vue.liste.length : fileDuJour().cartes.length; }
 function listeFeuilleter() {
-  return ordreDeBase().filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
+  return ordreDuMur().filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
 }
 
 // Les tags de l'œuvre, sur sa fiche : ceux ajoutés à la main d'abord, puis ceux déduits de la fiche.
@@ -655,7 +660,7 @@ function reviser(choix) {
   const valeur = reste.join(':');
   // Tag et Programme suivent l'ordre du mur ; seul Aléatoire mélange.
   if (mode === 'tag') return demarrerSeanceLibre(ordreDeBase().filter((c) => tagsDe(c).some((t) => memeTag(t, valeur))).map((c) => c.id));
-  if (mode === 'programme') return demarrerSeanceLibre(ordreDeBase().map((c) => c.id));
+  if (mode === 'programme') return demarrerSeanceLibre(ordreDuProgramme().map((c) => c.id));
   return demarrerSeanceLibre(melanger(avecImage().map((c) => c.id)).slice(0, TAILLE_HASARD));
 }
 
@@ -849,10 +854,7 @@ function listeResultats() {
       <span class="resultat-texte"><b>${ech(r.artiste || 'Artiste à renseigner')}</b><span>${ech(r.titre)}${r.date && r.date !== 'À renseigner' ? `, ${ech(r.date)}` : ''}</span>
         ${note(r) ? `<span class="resultat-note">${note(r)}</span>` : ''}</span>
     </button></li>`;
-  if (!recherche.trim()) {
-    const idees = CATALOGUE.filter((r) => !surLeMur(r)).slice(0, 5);
-    return idees.length ? `<p class="legende">Par exemple</p><ul class="resultats">${idees.map(ligne).join('')}</ul>` : '';
-  }
+  if (!recherche.trim()) return '';
   const { resultats, suggestions, demande } = resultatsAffiches();
   const peutEtre = suggestions.length
     ? `<p class="peut-etre"><span>Tu cherchais peut-être</span>${suggestions.map((x) => `<button type="button" class="puce" data-suggestion="${ech(x)}">${ech(x)}</button>`).join('')}</p>` : '';
@@ -1084,6 +1086,7 @@ document.addEventListener('click', (ev) => {
     tags: () => { feuilleTags(); document.getElementById('titre-feuille').focus(); },
     'choisir-tag': feuilleChoixTag,
     'fermer-feuille': fermerFeuille,
+    melanger: () => { ordreMelange = melanger(toutesLesCartes().map((c) => c.id)); afficher(); dire('Œuvres mélangées'); },
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
     quiz: feuilleNiveauQuiz,
