@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dimensionsDepuisInfobox, completerDimensions, ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES } from '../src/web.js';
+import { dimensionsDepuisInfobox, completerDimensions, ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES, sansDoublons } from '../src/web.js';
 
 // Entités au format de l'API Wikidata (wbgetentities), réduites aux champs lus.
 const valeur = (v, rank = 'normal') => ({ rank, mainsnak: { snaktype: 'value', datavalue: { value: v } } });
@@ -61,7 +61,7 @@ test('une œuvre d\'après 1960 sans titre français ni lieu', () => {
   assert.equal(f.technique, 'Acrylique sur toile');
   assert.equal(f.lieu, 'À renseigner');
   assert.deepEqual([f.h, f.l, f.fichier], [null, null, null]);
-  assert.deepEqual(f.pages, { fr: null, en: 'A Bigger Splash' });
+  assert.deepEqual(f.pages, { fr: null, en: 'A Bigger Splash', autre: null });
 });
 
 test('des matériaux qui ne s\'assemblent pas clairement sont listés et signalés, jamais inventés', () => {
@@ -213,7 +213,8 @@ test('une demande qui n\'est que le nom d\'un artiste donne ses œuvres les plus
   const OBSCURE = { ...HOCKNEY, id: 'Q44', labels: { fr: { value: 'Étude' } }, sitelinks: {} };
   const { appel } = fauxReseau({ recherches: { hockney: ['Q3630743'] }, artistes: { hockney: ['Q42'] }, oeuvresDe: { Q42: ['Q44', 'Q673984'] }, autres: { Q42: PERSONNE, Q44: OBSCURE } });
   const r = await chercherSurLeWeb('hockney', { appel });
-  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q44', 'wd-Q3630743']);
+  // Q44 n'a ni image ni page de musée : il passe après les œuvres qu'on peut montrer.
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q3630743', 'wd-Q44']);
 });
 
 test('les dimensions de l\'infobox Wikipédia, références et unités comprises', () => {
@@ -231,4 +232,11 @@ test('compléter une fiche : seuls les champs vides sont pris à Wikipédia, et 
   assert.equal('h' in ajout, false);
   assert.match(ajout.doutes.dimensions, /Profondeur reprise de l'infobox Wikipédia/);
   assert.deepEqual(await completerDimensions({ h: 1, l: 2, p: 3, pagesWiki: { fr: 'x' } }, { appel }), {});
+});
+
+test('la même œuvre en double dans Wikidata ne donne qu\'une fiche, complétée par l\'autre', () => {
+  const f = (id, titre, date, extra = {}) => ({ id, artiste: 'Annette Messager', titre, date, h: null, l: null, p: null, diam: null, lieu: 'À renseigner', fichier: null, pages: { fr: null, en: null }, pagesImage: [], ...extra });
+  const r = sansDoublons([f('a', 'Mes vœux', '1989'), f('b', 'Mes Vœux', '1989', { h: 165, lieu: 'Musée de Grenoble', pagesImage: ['https://www.navigart.fr/x'] }), f('c', 'My Vows', '1989')]);
+  assert.deepEqual(r.map((x) => x.id), ['a', 'c']);
+  assert.equal(r[0].h, 165); assert.equal(r[0].lieu, 'Musée de Grenoble'); assert.deepEqual(r[0].pagesImage, ['https://www.navigart.fr/x']);
 });

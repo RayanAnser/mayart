@@ -14,7 +14,51 @@ export const MUSEES = {
   P8905: { cle: 'prado', nom: 'Musée du Prado', page: (id) => `https://www.museodelprado.es/coleccion/obra-de-arte/wd/${id}` },
   P13234: { cle: 'rijks', nom: 'Rijksmuseum', page: (id) => `https://id.rijksmuseum.nl/${id}` },
   P347: { cle: 'joconde', nom: 'Base Joconde (musées de France)', page: (id) => `https://www.pop.culture.gouv.fr/notice/joconde/${id}` },
+  P2014: { cle: 'moma', nom: 'MoMA', page: (id) => `https://www.moma.org/collection/works/${id}` },
+  P6738: { cle: 'whitney', nom: 'Whitney Museum', page: (id) => `https://whitney.org/collection/works/${id}` },
+  P6323: { cle: 'pompidou', nom: 'Centre Pompidou', page: (id) => `https://www.centrepompidou.fr/fr/ressources/oeuvre/${id}` },
+  P4683: { cle: 'nga', nom: 'National Gallery of Art', page: (id) => `https://www.nga.gov/content/ngaweb/Collection/art-object-page.${id}.html` },
+  P8640: { cle: 'dallas', nom: 'Dallas Museum of Art', page: (id) => `https://collections.dma.org/artwork/${id}` },
+  P1679: { cle: 'artuk', nom: 'Art UK', page: (id) => `https://artuk.org/discover/artworks/${id}` },
+  P4704: { cle: 'saam', nom: 'Smithsonian American Art Museum', page: (id) => `https://americanart.si.edu/artwork/${id}` },
 };
+
+// Pages qui montrent l'œuvre sans être celle d'un musée : elles servent seulement à trouver une image.
+const PAGES_IMAGES = {
+  P4761: (id) => `https://art.rmngp.fr/fr/library/artworks/${id}`, // Images d'Art (RMN-Grand Palais)
+  P6002: (id) => `https://www.wikiart.org/en/${id}`, // WikiArt
+};
+
+// Quand Wikidata et Wikipédia n'ont pas d'image (œuvre sous droits), le serveur de Mayart va la chercher sur la
+// page de l'œuvre chez le musée, ou sur une page qui la montre : l'image d'aperçu que la page déclare (og:image).
+// Renvoie au plus quatre adresses, les musées d'abord.
+export function pagesPourImage(entite) {
+  const valeurs = (p) => (entite.claims?.[p] || []).filter((d) => d.rank !== 'deprecated' && d.mainsnak?.snaktype === 'value').map((d) => String(d.mainsnak.datavalue.value));
+  const pages = [
+    ...Object.entries(MUSEES).flatMap(([p, m]) => valeurs(p).slice(0, 1).map(m.page)),
+    ...Object.entries(PAGES_IMAGES).flatMap(([p, page]) => valeurs(p).slice(0, 1).map(page)),
+    ...valeurs('P973').filter((u) => hoteAccepte(u)),
+  ];
+  return [...new Set(pages)].slice(0, 4);
+}
+
+// Les seuls sites où le serveur va chercher une image : des musées et des bases d'œuvres, jamais une adresse
+// interne. Un nom d'hôte qui dit « musée » dans une langue courante est accepté (pages « décrite à » de Wikidata).
+const HOTES = ['moma.org', 'whitney.org', 'centrepompidou.fr', 'nga.gov', 'dma.org', 'artuk.org', 'si.edu', 'rmngp.fr', 'wikiart.org',
+  'louvre.fr', 'metmuseum.org', 'clevelandart.org', 'artic.edu', 'musee-orsay.fr', 'museodelprado.es', 'rijksmuseum.nl', 'culture.gouv.fr',
+  'sfmoma.org', 'guggenheim.org', 'tate.org.uk', 'navigart.fr', 'paris.fr', 'princeton.edu', 'harvard.edu', 'yale.edu', 'depont.nl',
+  'fridakahlo.org', 'smk.dk', 'nationalmuseum.se', 'nationalgallery.org.uk', 'npg.org.uk', 'uffizi.it', 'lacma.org', 'philamuseum.org',
+  'mfa.org', 'brooklynmuseum.org', 'getty.edu', 'mnba.gouv.qc.ca', 'gallery.ca', 'stedelijk.nl', 'mumok.at', 'belvedere.at', 'khm.at',
+  'museothyssen.org', 'museoreinasofia.es', 'kunsthalle-hamburg.de', 'pinakothek.de', 'smb.museum', 'mam.paris.fr', 'parismusees.paris.fr'];
+const MOT_MUSEE = /(museum|musee|museo|muzeum|museu|kunst|gallery|galerie|collection)/;
+export function hoteAccepte(adresse) {
+  let u;
+  try { u = new URL(adresse); } catch { return false; }
+  if (!/^https?:$/.test(u.protocol) || u.port || u.username) return false;
+  const h = u.hostname.toLowerCase();
+  if (/^[\d.]+$/.test(h) || h.includes(':') || !h.includes('.') || /(^|\.)(localhost|internal|local)$/.test(h)) return false;
+  return HOTES.some((d) => h === d || h.endsWith(`.${d}`)) || MOT_MUSEE.test(h);
+}
 export const IDENTIFIANT_VALIDE = /^[A-Za-z0-9._-]{1,80}$/;
 
 const arrondi = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : null);

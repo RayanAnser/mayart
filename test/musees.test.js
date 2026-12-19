@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { depuisLouvre, depuisMet, depuisCleveland, depuisChicago, appliquerReleve, identifiantsMusees } from '../src/musees.js';
+import { depuisLouvre, depuisMet, depuisCleveland, depuisChicago, appliquerReleve, identifiantsMusees, pagesPourImage, hoteAccepte } from '../src/musees.js';
 import { lireFicheMusee } from '../serveur/musees.mjs';
+import { imageDeLaPage, trouverVignette } from '../serveur/vignettes.mjs';
 
 test('Louvre : mètres convertis, cotes « avec accessoire » ignorées, fourchette de dates', () => {
   const r = depuisLouvre({
@@ -49,4 +50,43 @@ test('le serveur n\'appelle que les musées connus, avec un identifiant propre',
   assert.equal((await lireFicheMusee('met', '../x', appel)).statut, 400);
   const r = await lireFicheMusee('met', '437133', appel);
   assert.equal(r.statut, 200); assert.equal(appele, 'https://collectionapi.metmuseum.org/public/collection/v1/objects/437133');
+});
+
+test('les pages où chercher l\'image d\'une œuvre sous droits : musées, bases d\'œuvres, « décrite à » acceptée', () => {
+  const v = (valeur) => [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: valeur } } }];
+  const entite = { claims: { P2014: v('56631'), P6002: v('jean-michel-basquiat/slave-auction-1982'), P973: [...v('https://www.sfmoma.org/artwork/97.677'), ...v('http://192.168.0.1/x'), ...v('https://blog.example.com/oeuvre')] } };
+  assert.deepEqual(pagesPourImage(entite), ['https://www.moma.org/collection/works/56631', 'https://www.wikiart.org/en/jean-michel-basquiat/slave-auction-1982', 'https://www.sfmoma.org/artwork/97.677']);
+});
+
+test('le serveur ne va chercher une image que chez des musées, jamais sur une adresse interne', () => {
+  assert.equal(hoteAccepte('https://www.moma.org/collection/works/1'), true);
+  assert.equal(hoteAccepte('https://collections.museumsinisrael.gov.il/x'), true);
+  assert.equal(hoteAccepte('https://evil.example.com/'), false);
+  assert.equal(hoteAccepte('http://127.0.0.1/'), false);
+  assert.equal(hoteAccepte('http://museum.internal/'), false);
+  assert.equal(hoteAccepte('https://www.moma.org:8443/'), false);
+  assert.equal(hoteAccepte('file:///etc/passwd'), false);
+});
+
+test('l\'image d\'aperçu d\'une page de musée, sans logo', () => {
+  assert.equal(imageDeLaPage('<head><meta property="og:image" content="/media/logo.png"><meta name="twitter:image" content="https://cdn.moma.org/w/56631.jpg?a=1&amp;b=2"></head>', 'https://www.moma.org/collection/works/56631'), 'https://cdn.moma.org/w/56631.jpg?a=1&b=2');
+  assert.equal(imageDeLaPage('<meta content=\'img/oeuvre.jpg\' property=\'og:image\'>', 'https://www.sfmoma.org/artwork/1'), 'https://www.sfmoma.org/artwork/img/oeuvre.jpg');
+  assert.equal(imageDeLaPage('<title>rien</title>', 'https://www.moma.org/'), null);
+});
+
+test('le serveur renvoie l\'image trouvée sur la page du musée, et refuse une image interne', async () => {
+  const pages = {
+    'https://www.moma.org/collection/works/1': { type: 'text/html', corps: '<meta property="og:image" content="https://cdn.moma.org/1.jpg">' },
+    'https://cdn.moma.org/1.jpg': { type: 'image/jpeg', corps: 'x'.repeat(5000) },
+    'https://www.moma.org/collection/works/2': { type: 'text/html', corps: '<meta property="og:image" content="http://10.0.0.1/secret.jpg">' },
+  };
+  const appel = async (adresse) => {
+    const p = pages[adresse];
+    if (!p) return new Response('non', { status: 404 });
+    return new Response(p.corps, { status: 200, headers: { 'content-type': p.type } });
+  };
+  const v = await trouverVignette(['https://www.moma.org/collection/works/1'], appel);
+  assert.equal(v.type, 'image/jpeg'); assert.equal(v.corps.length, 5000);
+  assert.equal(await trouverVignette(['https://www.moma.org/collection/works/2'], appel), null);
+  assert.equal(await trouverVignette(['https://evil.example.com/'], appel), null);
 });

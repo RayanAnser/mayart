@@ -798,8 +798,21 @@ function vueRevisions() {
       ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Quatre choix, ou la réponse à écrire.', `${pluriel(questions, 'question')}`)}
     </ul>
     <button type="button" class="appareils" data-action="synchroniser" aria-label="Mettre à jour maintenant. ${texteSynchro()}">${ICONES.appareils}<span data-etat-synchro role="status">${texteSynchro()}</span></button>
+    <button type="button" class="appareils appareils-version" data-action="recharger-app">Version du ${versionLisible()}. Recharger l'app</button>
   </main>
   <div class="bas">${navigation('revisions')}</div>`;
+}
+// Date de construction, écrite par `npm run build` : Maya et Rayan voient tout de suite s'ils ont la même version.
+function versionLisible() {
+  const d = new Date(typeof VERSION_APP === 'string' ? VERSION_APP : Date.now());
+  return `${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', ' h ')}`;
+}
+// Une app posée sur l'écran d'accueil de l'iPhone n'a pas de bouton « actualiser » : celui-ci va chercher
+// la dernière version (service worker compris), garde le carnet sur le serveur, puis recharge la page.
+async function rechargerApp(bouton) {
+  bouton.disabled = true; bouton.textContent = 'Je cherche la dernière version…';
+  await Promise.race([Promise.allSettled([lancerSynchro(), navigator.serviceWorker?.getRegistration().then((r) => r?.update())]), new Promise((r) => setTimeout(r, 4000))]);
+  location.reload();
 }
 function reviser(choix) {
   const [mode, ...reste] = choix.split(':');
@@ -1452,6 +1465,7 @@ document.addEventListener('click', (ev) => {
     modifier: modifierCarte,
     'annuler-modification': () => aller(vue.retour?.nom === 'carte' && carte(vue.retour.id) ? vue.retour : { nom: 'mur' }),
     synchroniser: () => lancerSynchro(),
+    'recharger-app': () => rechargerApp(el),
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
     quiz: feuilleNiveauQuiz,

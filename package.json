@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.js",
-    "build": "esbuild src/app.js --bundle --format=iife --target=es2020 --minify --outfile=public/app.js && node outils/coquille.mjs"
+    "build": "esbuild src/app.js --bundle --format=iife --target=es2020 --minify --define:VERSION_APP=\\\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\\\" --outfile=public/app.js && node outils/coquille.mjs"
   },
   "keywords": [],
   "author": "",

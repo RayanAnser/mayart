@@ -6,7 +6,7 @@
 // qu'une vignette sur Wikipédia ; elle est proposée pour un usage personnel de révision et marquée comme telle.
 
 import { categorieProposee } from './cards.js';
-import { identifiantsMusees } from './musees.js';
+import { identifiantsMusees, pagesPourImage } from './musees.js';
 
 const ENTITE = 'http://www.wikidata.org/entity/';
 // Peinture, photographie, dessin, estampe, sculpture, œuvre d'art (classe générale).
@@ -114,8 +114,11 @@ export function ficheDepuisEntite(entite, libelles = {}) {
     source: { nom: 'Wikidata', url: `https://www.wikidata.org/wiki/${entite.id}`, verifiee: false },
     doutes,
     musees: identifiantsMusees(entite),
+    pagesImage: pagesPourImage(entite),
     fichier: declarations(entite, 'P18')[0] || null,
-    pages: { fr: entite.sitelinks?.frwiki?.title || null, en: entite.sitelinks?.enwiki?.title || null },
+    pages: { fr: entite.sitelinks?.frwiki?.title || null, en: entite.sitelinks?.enwiki?.title || null,
+      // Une autre Wikipédia peut avoir l'image quand ni la française ni l'anglaise n'en ont.
+      autre: AUTRES_LANGUES.map((l) => entite.sitelinks?.[`${l}wiki`]?.title && [l, entite.sitelinks[`${l}wiki`].title]).find(Boolean) || null },
   };
 }
 
@@ -192,6 +195,7 @@ async function parArtiste(requete, ctx) {
   const oeuvres = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `haswbstatement:P170=${personne}`, srlimit: '25', srprop: '', srsort: 'incoming_links_desc' }, ctx);
   return { personne, ids: (oeuvres.query?.search || []).map((s) => s.title) };
 }
+const AUTRES_LANGUES = ['es', 'it', 'de', 'pt', 'nl', 'ca'];
 const motsDe = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 async function trouver(requete, ctx) {
@@ -261,7 +265,8 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
   const sitelinks = (e) => Object.keys(e.sitelinks || {}).length;
   const oeuvres = tous.map((id) => entites[id]).filter((e) => e && !('missing' in e) && estUneOeuvre(e))
     // Un édifice (un architecte, pas d'artiste) reste trouvable mais passe après les œuvres.
-    .map((e) => ({ e, total: (score.get(e.id) ?? 0) + 4 * Math.log2(1 + sitelinks(e)) - (declarations(e, 'P170').length ? 0 : declarations(e, 'P84').length ? 30 : 0) }))
+    // Un édifice (un architecte, pas d'artiste) passe après les œuvres ; une œuvre sans auteur connu aussi.
+    .map((e) => ({ e, total: (score.get(e.id) ?? 0) + 4 * Math.log2(1 + sitelinks(e)) - (declarations(e, 'P170').length ? 0 : declarations(e, 'P84').length ? 30 : 25) }))
     .sort((a, b) => b.total - a.total).slice(0, MAXIMUM).map((x) => x.e);
   if (!oeuvres.length) return { resultats: [], suggestion };
   const lies = distincts(oeuvres.flatMap(identifiantsLies)).slice(0, 150);
@@ -272,21 +277,48 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
     return i === 0 ? appelLot : appelLot.catch(() => ({})); // le premier lot porte les artistes : sans lui, pas de fiche
   }));
   for (const r of reponses) for (const e of Object.values(r.entities || {})) libelles[e.id] = e.labels?.fr?.value || e.labels?.en?.value;
-  const fiches = oeuvres.map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
+  const fiches = sansDoublons(oeuvres.map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre));
   const q = (f) => f.source.url.split('/').pop();
 
   // Image libre d'abord (celle que Wikidata désigne) ; à défaut, la vignette de la page Wikipédia de l'œuvre.
   const libres = await vignettes(WIKIDATA, fiches.filter((f) => f.fichier).map(q), ctx).catch(() => ({}));
   const sans = fiches.filter((f) => !libres[q(f)]);
-  const [enFrancais, enAnglais] = await Promise.all(['fr', 'en'].map((langue) => vignettes(wikipedia(langue), sans.map((f) => f.pages[langue]).filter(Boolean), ctx).catch(() => ({}))));
+  const autres = {};
+  for (const f of sans) if (f.pages.autre) (autres[f.pages.autre[0]] ||= []).push(f.pages.autre[1]);
+  const [enFrancais, enAnglais, ...ailleurs] = await Promise.all([
+    ...['fr', 'en'].map((langue) => vignettes(wikipedia(langue), sans.map((f) => f.pages[langue]).filter(Boolean), ctx).catch(() => ({}))),
+    ...Object.entries(autres).map(([langue, titres]) => vignettes(wikipedia(langue), titres, ctx).then((v) => [langue, v]).catch(() => [langue, {}])),
+  ]);
+  const parLangue = Object.fromEntries(ailleurs);
   for (const f of fiches) {
     const libre = libres[q(f)];
-    const image = libre || enFrancais[f.pages.fr] || enAnglais[f.pages.en];
+    const image = libre || enFrancais[f.pages.fr] || enAnglais[f.pages.en] || (f.pages.autre && parLangue[f.pages.autre[0]]?.[f.pages.autre[1]]);
     if (image) Object.assign(f, { image: image.src, ratio: image.ratio, imageLibre: Boolean(libre) });
     f.pagesWiki = f.pages; // gardées pour compléter les dimensions quand la fiche est choisie
     delete f.fichier; delete f.pages;
   }
-  return { resultats: fiches, suggestion };
+  // Les œuvres qui ont une image, ou une page de musée où la chercher, passent devant celles qui n'ont rien.
+  const rien = (f) => !f.image && !f.pagesImage?.length;
+  return { resultats: [...fiches.filter((f) => !rien(f)), ...fiches.filter(rien)], suggestion };
+}
+
+// Wikidata a parfois plusieurs éléments pour la même œuvre (« Mes vœux » quatre fois, un par musée ou par
+// base importée). Même artiste, même titre, même année : une seule fiche, la mieux classée, complétée par les autres.
+const cleOeuvre = (f) => `${motsDe(f.artiste).join(' ')}|${motsDe(f.titre).join(' ')}|${/\d{4}/.exec(f.date || '')?.[0] || ''}`;
+export function sansDoublons(fiches) {
+  const parCle = new Map();
+  const garde = [];
+  for (const f of fiches) {
+    const cle = cleOeuvre(f);
+    const premiere = f.artiste ? parCle.get(cle) : null;
+    if (!premiere) { parCle.set(cle, f); garde.push(f); continue; }
+    if (!premiere.fichier && f.fichier) premiere.fichier = f.fichier;
+    for (const langue of ['fr', 'en']) if (!premiere.pages[langue] && f.pages[langue]) premiere.pages[langue] = f.pages[langue];
+    premiere.pagesImage = [...new Set([...premiere.pagesImage, ...f.pagesImage])].slice(0, 4);
+    for (const c of ['h', 'l', 'p', 'diam']) if (premiere[c] == null && f[c] != null) premiere[c] = f[c];
+    if (premiere.lieu === 'À renseigner' && f.lieu !== 'À renseigner') premiere.lieu = f.lieu;
+  }
+  return garde;
 }
 
 // Une fiche choisie : ce qui manque à ses dimensions est cherché dans l'infobox de sa page Wikipédia, en français

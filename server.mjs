@@ -9,6 +9,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reconnaitre, TAILLE_MAX } from './serveur/reconnaitre.mjs';
 import { creerRangement, TAILLE_CARNET, TAILLE_IMAGE } from './serveur/carnets.mjs';
+import { trouverVignette } from './serveur/vignettes.mjs';
 import { lireFicheMusee } from './serveur/musees.mjs';
 
 const RACINE = fileURLToPath(new URL('./public/', import.meta.url));
@@ -99,6 +100,15 @@ createServer(async (requete, reponse) => {
       if (tropDEnvois(ipDe(requete), SYNCHROS_PAR_HEURE, synchros)) { json(reponse, 429, { erreur: 'limite' }, cors); return; }
       const r = await lireFicheMusee(url.searchParams.get('source'), url.searchParams.get('id'));
       json(reponse, r.statut, r.corps, cors); return;
+    }
+    if (url.pathname === '/api/vignette') {
+      const cors = entetesCors(requete);
+      if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }
+      if (tropDEnvois(ipDe(requete), SYNCHROS_PAR_HEURE, synchros)) { json(reponse, 429, { erreur: 'limite' }, cors); return; }
+      const v = await trouverVignette(url.searchParams.getAll('page'));
+      if (!v) { json(reponse, 404, { erreur: 'aucune image' }, { ...cors, 'Cache-Control': 'public, max-age=3600' }); return; }
+      reponse.writeHead(200, { ...cors, 'Content-Type': v.type, 'Content-Length': v.corps.length, 'Cache-Control': 'public, max-age=604800', 'X-Mayart-Page': encodeURI(v.page) }).end(v.corps);
+      return;
     }
     if (url.pathname === '/api/carnet' || url.pathname === '/api/carnet/image') {
       const cors = entetesCors(requete);
