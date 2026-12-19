@@ -81,12 +81,26 @@ a { color: inherit; }
 .mur { padding: calc(var(--e2) + var(--haut)) var(--e4) calc(6.5rem + var(--bas)); max-width: 75rem; margin: 0 auto; }
 /* En texte agrandi, les actions passent sous le nom plutôt que de sortir de l'écran. */
 .mur-tete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e1) var(--e2); min-height: 3rem; }
-.mur-actions { display: flex; flex-wrap: wrap; align-items: center; margin-left: auto; }
-.du-jour {
-  min-height: 2.75rem; margin-right: var(--e1); padding: 0 var(--e4); background: var(--action); color: var(--sur-action);
-  border: 0; border-radius: 1.375rem; font-weight: 600; font-size: .9375rem; font-variant-numeric: tabular-nums; white-space: nowrap;
+.mur-actions { flex: 1 1 11rem; display: flex; align-items: center; gap: var(--e1); min-width: 0; }
+.mur-recherche { position: relative; flex: 1; min-width: 0; display: block; color: var(--texte2); }
+.mur-recherche svg { position: absolute; left: .875rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.mur-recherche input:not([type="checkbox"]):not([type="file"]) { min-height: 2.75rem; padding: 0 var(--e3) 0 2.5rem; border-radius: 1.375rem; -webkit-appearance: none; appearance: none; }
+.icone-filtre { position: relative; flex: none; border: 1px solid var(--contour); }
+.pastille-nombre {
+  position: absolute; right: -.25rem; top: -.25rem; min-width: 1.25rem; height: 1.25rem; padding: 0 .3125rem; display: grid; place-items: center;
+  background: var(--texte); color: var(--fond); border-radius: .625rem; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.a-jour { padding: 0 var(--e2); font-size: .875rem; color: var(--texte2); }
+.lien { min-height: 1.5rem; padding: 0; background: none; border: 0; color: var(--texte); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.mur-vide { margin-top: var(--e5); color: var(--texte2); }
+.conseil { display: flex; align-items: flex-start; gap: var(--e2); margin-top: var(--e2); padding: var(--e3) var(--e2) var(--e3) var(--e4); background: var(--beurre); border-radius: var(--r2); font-size: .875rem; line-height: 1.4; }
+.conseil p { flex: 1; }
+.conseil svg { display: inline; vertical-align: -.125rem; }
+.conseil .icone { flex: none; margin: -.5rem 0; }
+.filtre-groupe { margin: var(--e4) 0 0; padding: 0; border: 0; min-width: 0; }
+.filtre-groupe legend { padding: 0; font-size: .875rem; font-weight: 600; color: var(--texte2); }
+.filtre-groupe + .principal { margin-top: var(--e5); }
+.tag-filtre[aria-pressed="true"] { background: var(--texte); border-color: var(--texte); color: var(--fond); }
+.tag-filtre[aria-pressed="true"] .puce-nombre { color: var(--fond); }
 .puces { display: flex; gap: var(--e2); margin: var(--e2) 0 var(--e4); overflow-x: auto; scrollbar-width: none; }
 .puce {
   display: inline-flex; align-items: center; gap: var(--e2); min-height: 2.75rem; padding: 0 var(--e4); white-space: nowrap;
@@ -148,8 +162,13 @@ a { color: inherit; }
 /* La carte qu'on fait glisser. Elle arrive par en dessous, un peu plus petite, pendant que la précédente s'envole. */
 .glissable {
   position: absolute; inset: 0; perspective: 1600px; touch-action: pan-y pinch-zoom;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   animation: entre .36s cubic-bezier(.2, .8, .2, 1) backwards;
 }
+/* Safari : la règle vaut pour chaque élément de la carte, y compris les boutons et la fiche (qui peut défiler),
+   sinon il prend le glissement horizontal pour un défilement et l'interrompt. L'image ne se laisse pas emporter. */
+.glissable * { touch-action: pan-y pinch-zoom; }
+.glissable img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
 .fantome { position: fixed; inset: auto; z-index: 40; pointer-events: none; animation: none; }
 .fantome *, .fantome *::before { animation: none !important; }
 .retournable { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.3, .85, .3, 1); }
@@ -243,6 +262,20 @@ a { color: inherit; }
 .fiche-tags { display: flex; align-items: flex-start; gap: var(--e2); padding-top: .4375rem; border-top: 1px solid var(--filet); }
 .tags-fiche { flex: 1; min-width: 0; max-height: 1.75rem; overflow: hidden; }
 .tags-fiche .tag { display: block; max-width: 100%; min-height: 0; line-height: 1.625rem; overflow: hidden; text-overflow: ellipsis; }
+/* Commentaire : une seule ligne sur la fiche, le reste se lit dans sa feuille. */
+.tag-rond { width: 1.75rem; padding: 0; justify-content: center; }
+.fiche-commentaire {
+  display: flex; align-items: center; gap: .375rem; width: 100%; min-height: 1.75rem; margin-top: .3125rem; padding: 0; position: relative;
+  background: none; border: 0; color: var(--texte2); font-size: .8125rem; text-align: left;
+}
+.fiche-commentaire::after { content: ''; position: absolute; inset: -.375rem 0; }
+.fiche-commentaire svg { flex: none; color: var(--texte); }
+.fiche-commentaire span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commentaire {
+  display: block; width: 100%; margin-top: var(--e3); padding: var(--e3) var(--e4); resize: vertical;
+  background: var(--paillasse); color: var(--texte); border: 1px solid var(--contour); border-radius: var(--r2); font: inherit; line-height: 1.45;
+}
+.commentaire + .principal { margin-top: var(--e4); }
 .tag-aucun { background: transparent; border-style: dashed; color: var(--texte2); }
 .feuille-origine a { color: var(--texte); text-underline-offset: 3px; }
 .tags { display: flex; flex-wrap: wrap; gap: .375rem; }
@@ -527,6 +560,16 @@ label > .doute-note { margin-top: 0; }
 .formulaire { margin-top: var(--e2); }
 .formulaire .principal { margin-top: var(--e5); }
 .deux { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e3); }
+.trois { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0 var(--e3); align-items: end; }
+.appareils {
+  display: flex; align-items: center; justify-content: center; gap: var(--e2); width: 100%; min-height: 2.75rem; margin-top: var(--e3); padding: 0 var(--e4);
+  background: none; border: 0; color: var(--texte2); font-size: .875rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+}
+.etat-synchro { margin-top: var(--e4); font-weight: 600; }
+.etat-synchro + .principal { margin-top: var(--e3); }
+.champ-phrase { display: flex; flex-direction: column; gap: .375rem; margin-top: var(--e4); font-size: .875rem; color: var(--texte2); }
+.champ-phrase + .legende:empty { display: none; }
+[data-form-relier] .principal { margin-top: var(--e4); }
 
 /* ---------- Texte agrandi ou écran étroit : les notes passent sur deux rangs.
    Requête de conteneur en em : elle suit la taille de texte réelle, pas seulement la largeur. ---------- */
