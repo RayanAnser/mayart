@@ -370,7 +370,8 @@ export async function imagesProposees(fiche, { signal, appel = (adresse, options
       const e = entities[q] || {};
       const fichiers = declarations(e, 'P18').slice(0, 4);
       const categorie = declarations(e, 'P373')[0];
-      const liens = Object.entries(e.sitelinks || {}).filter(([k]) => /^[a-z]{2,3}wiki$/.test(k)).slice(0, 8);
+      const ordre = ['fr', 'en', 'de', 'es', 'it', 'nl', 'pt', 'ja'];
+      const liens = Object.entries(e.sitelinks || {}).filter(([k]) => ordre.includes(k.replace(/wiki$/, ''))).sort(([a], [b]) => ordre.indexOf(a.replace(/wiki$/, '')) - ordre.indexOf(b.replace(/wiki$/, '')));
       const lots = await Promise.all([
         fichiers.length ? api(COMMONS, { action: 'query', titles: fichiers.map((f) => `File:${f}`).join('|'), ...infos }, ctx).then((r) => vignetteCommons(r.query?.pages)).catch(() => []) : [],
         categorie ? api(COMMONS, { action: 'query', generator: 'categorymembers', gcmtitle: `Category:${categorie}`, gcmtype: 'file', gcmlimit: '12', ...infos }, ctx).then((r) => vignetteCommons(r.query?.pages)).catch(() => []) : [],
