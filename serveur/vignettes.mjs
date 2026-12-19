@@ -120,3 +120,15 @@ export async function trouverVignette(pages, appel = fetch, journal = null) {
   garder(cle, trouve);
   return trouve;
 }
+
+// Une image dont la personne a copié l'adresse (Google Images, site d'un musée) : le serveur la relaie quand
+// le site n'accepte pas les appels d'une page web. Seulement une image, d'une adresse publique, 12 Mo au plus.
+export async function imageDistante(adresse, appel = fetch) {
+  if (typeof adresse !== 'string' || adresse.length > 2000 || !adressePublique(adresse)) return null;
+  try {
+    const { reponse } = await suivre(adresse, { headers: { ...ENTETES, Accept: 'image/avif,image/webp,image/*' }, signal: AbortSignal.timeout(PATIENCE_IMAGE) }, appel, adressePublique);
+    const type = reponse.headers.get('content-type') || '';
+    if (!reponse.ok || !/^image\//i.test(type) || /svg/i.test(type)) return null;
+    return { type, corps: await lireLimite(reponse, IMAGE_MAX) };
+  } catch { return null; }
+}

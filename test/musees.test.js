@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { depuisLouvre, depuisMet, depuisCleveland, depuisChicago, appliquerReleve, identifiantsMusees, pagesPourImage, hoteAccepte } from '../src/musees.js';
 import { lireFicheMusee } from '../serveur/musees.mjs';
-import { imageDeLaPage, trouverVignette, pageDeriveeAilleurs } from '../serveur/vignettes.mjs';
+import { imageDeLaPage, trouverVignette, pageDeriveeAilleurs, imageDistante } from '../serveur/vignettes.mjs';
 
 test('Louvre : mètres convertis, cotes « avec accessoire » ignorées, fourchette de dates', () => {
   const r = depuisLouvre({
@@ -96,4 +96,13 @@ test('une redirection vers l\'accueil ou vers la page de l\'artiste ne compte pa
   assert.equal(pageDeriveeAilleurs('https://www.wikiart.org/en/basquiat/slave-auction-1982', 'https://www.wikiart.org/en/basquiat?artworkRestricted=True'), true);
   assert.equal(pageDeriveeAilleurs('https://www.sfmoma.org/artwork/97.677', 'https://www.sfmoma.org/artwork/97.677/'), false);
   assert.equal(pageDeriveeAilleurs('https://www.moma.org/a/b/c', 'https://www.moma.org/'), true);
+});
+
+test('une image copiée depuis le web est relayée, jamais une adresse interne ni autre chose qu\'une image', async () => {
+  const appel = async (adresse) => (adresse === 'https://img.example.com/a.jpg' ? new Response('x'.repeat(3000), { headers: { 'content-type': 'image/jpeg' } })
+    : adresse === 'https://img.example.com/page' ? new Response('<html>', { headers: { 'content-type': 'text/html' } }) : new Response('', { status: 404 }));
+  assert.equal((await imageDistante('https://img.example.com/a.jpg', appel)).corps.length, 3000);
+  assert.equal(await imageDistante('https://img.example.com/page', appel), null);
+  assert.equal(await imageDistante('http://169.254.169.254/latest', appel), null);
+  assert.equal(await imageDistante('http://localhost/x.jpg', appel), null);
 });

@@ -350,3 +350,42 @@ export async function telecharger(adresse, signal) {
   if (!reponse.ok) throw new Error(`image ${reponse.status}`);
   return reponse.blob();
 }
+
+// ---------- Autres images possibles pour une œuvre ----------
+// Quand l'image trouvée n'est pas la bonne : toutes celles que Wikidata, Wikimedia Commons et les Wikipédias
+// connaissent pour cette œuvre, puis les fichiers de Commons qui portent son titre et son artiste. La personne
+// choisit ; rien n'est remplacé sans elle. Renvoie [{ src, ratio, libre, source }], sans doublon.
+const COMMONS = 'https://commons.wikimedia.org/w/api.php';
+const vignetteCommons = (pages) => Object.values(pages || {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+  .map((p) => p.imageinfo?.[0]).filter((i) => i?.thumburl && /^image\/(jpeg|png|webp)$/.test(i.mime || 'image/jpeg'))
+  .map((i) => ({ src: i.thumburl, ratio: i.thumbwidth / i.thumbheight, libre: true, source: 'Wikimedia Commons' }));
+export async function imagesProposees(fiche, { signal, appel = (adresse, options) => fetch(adresse, options) } = {}) {
+  const ctx = { signal, appel };
+  const q = /^wd-(Q\d+)$/.exec(fiche.id || '')?.[1] || /Q\d+$/.exec(fiche.source?.url || '')?.[0];
+  const infos = { prop: 'imageinfo', iiprop: 'url|mime', iiurlwidth: '640' };
+  const essais = [];
+  if (q) {
+    essais.push((async () => {
+      const { entities = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: q, props: 'claims|sitelinks' }, ctx);
+      const e = entities[q] || {};
+      const fichiers = declarations(e, 'P18').slice(0, 4);
+      const categorie = declarations(e, 'P373')[0];
+      const liens = Object.entries(e.sitelinks || {}).filter(([k]) => /^[a-z]{2,3}wiki$/.test(k)).slice(0, 8);
+      const lots = await Promise.all([
+        fichiers.length ? api(COMMONS, { action: 'query', titles: fichiers.map((f) => `File:${f}`).join('|'), ...infos }, ctx).then((r) => vignetteCommons(r.query?.pages)).catch(() => []) : [],
+        categorie ? api(COMMONS, { action: 'query', generator: 'categorymembers', gcmtitle: `Category:${categorie}`, gcmtype: 'file', gcmlimit: '12', ...infos }, ctx).then((r) => vignetteCommons(r.query?.pages)).catch(() => []) : [],
+        ...liens.map(([k, v]) => vignettes(wikipedia(k.replace(/wiki$/, '')), [v.title], ctx)
+          .then((i) => Object.values(i).map((x) => ({ ...x, libre: false, source: `Wikipédia (${k.replace(/wiki$/, '')})` }))).catch(() => [])),
+      ]);
+      return lots.flat();
+    })());
+  }
+  const titre = [fiche.titre, (fiche.artiste || '').split(',')[0]].filter(Boolean).join(' ');
+  if (titre) {
+    essais.push(api(COMMONS, { action: 'query', generator: 'search', gsrsearch: `filetype:bitmap ${titre}`, gsrnamespace: '6', gsrlimit: '10', ...infos }, ctx)
+      .then((r) => vignetteCommons(r.query?.pages)).catch(() => []));
+  }
+  const toutes = (await Promise.all(essais.map((e) => e.catch(() => [])))).flat();
+  const vues = new Set();
+  return toutes.filter((i) => { const cle = decodeURIComponent(i.src.split('/').pop()).replace(/^\d+px-/, ''); if (vues.has(cle)) return false; vues.add(cle); return true; }).slice(0, 24);
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dimensionsDepuisInfobox, completerDimensions, ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES, sansDoublons } from '../src/web.js';
+import { dimensionsDepuisInfobox, completerDimensions, ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES, sansDoublons, imagesProposees } from '../src/web.js';
 
 // Entités au format de l'API Wikidata (wbgetentities), réduites aux champs lus.
 const valeur = (v, rank = 'normal') => ({ rank, mainsnak: { snaktype: 'value', datavalue: { value: v } } });
@@ -239,4 +239,19 @@ test('la même œuvre en double dans Wikidata ne donne qu\'une fiche, complété
   const r = sansDoublons([f('a', 'Mes vœux', '1989'), f('b', 'Mes Vœux', '1989', { h: 165, lieu: 'Musée de Grenoble', pagesImage: ['https://www.navigart.fr/x'] }), f('c', 'My Vows', '1989')]);
   assert.deepEqual(r.map((x) => x.id), ['a', 'c']);
   assert.equal(r[0].h, 165); assert.equal(r[0].lieu, 'Musée de Grenoble'); assert.deepEqual(r[0].pagesImage, ['https://www.navigart.fr/x']);
+});
+
+test('autres images d\'une œuvre : Wikidata, catégorie Commons, Wikipédias, sans doublon', async () => {
+  const appel = async (adresse) => {
+    const u = new URL(adresse); const p = Object.fromEntries(u.searchParams);
+    let corps = {};
+    if (p.action === 'wbgetentities') corps = { entities: { Q1: { claims: { P18: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: 'Oeuvre.jpg' } } }], P373: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: 'Oeuvre' } } }] }, sitelinks: { frwiki: { title: 'Œuvre' } } } } };
+    else if (u.host === 'commons.wikimedia.org' && p.titles) corps = { query: { pages: { 1: { imageinfo: [{ thumburl: 'https://upload.wikimedia.org/640px-Oeuvre.jpg', thumbwidth: 640, thumbheight: 800, mime: 'image/jpeg' }] } } } };
+    else if (u.host === 'commons.wikimedia.org' && p.generator === 'categorymembers') corps = { query: { pages: { 2: { index: 1, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/640px-Oeuvre.jpg', thumbwidth: 640, thumbheight: 800, mime: 'image/jpeg' }] }, 3: { index: 2, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/640px-Detail.jpg', thumbwidth: 640, thumbheight: 400, mime: 'image/jpeg' }] } } } };
+    else if (u.host === 'fr.wikipedia.org') corps = { query: { pages: { 4: { title: 'Œuvre', thumbnail: { source: 'https://upload.wikimedia.org/fr-Oeuvre.jpg', width: 300, height: 400 } } } } };
+    return { ok: true, json: async () => corps };
+  };
+  const images = await imagesProposees({ id: 'wd-Q1', titre: 'Œuvre', artiste: 'X' }, { appel });
+  assert.deepEqual(images.map((i) => i.src), ['https://upload.wikimedia.org/640px-Oeuvre.jpg', 'https://upload.wikimedia.org/640px-Detail.jpg', 'https://upload.wikimedia.org/fr-Oeuvre.jpg']);
+  assert.equal(images[2].libre, false);
 });

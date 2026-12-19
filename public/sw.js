@@ -1,5 +1,5 @@
 // Fichier écrit par outils/coquille.mjs : ne pas le modifier à la main.
-const CACHE = 'mayart-d71cce69d9';
+const CACHE = 'mayart-3a191e19c8';
 const FICHIERS = ["./","app.js","fonts/general-400.woff2","fonts/general-600.woff2","fonts/panchang-800.woff2","icones/icone-180.png","icones/icone-192.png","icones/icone-512.png","icones/icone-masque-192.png","icones/icone-masque-512.png","img/anguissola-epinette.webp","img/artemisia-catherine.webp","img/artemisia.webp","img/atelier.webp","img/caravage.webp","img/chardin.webp","img/courbet-rencontre.webp","img/david.webp","img/delacroix.webp","img/desespere.webp","img/durer-chardon.webp","img/durer-prado.webp","img/durer.webp","img/eyck.webp","img/leyster.webp","img/meninas.webp","img/parmi.webp","img/poussin.webp","img/raphael.webp","img/rembrandt-34.webp","img/rembrandt-63.webp","img/rembrandt-paul.webp","img/rembrandt.webp","img/rubens-vienne.webp","img/tintoret.webp","img/vangogh.webp","img/vigee-fille.webp","img/vigee.webp","manifest.webmanifest","style.css"];
 const PATIENCE = 2500; // au-delà, on sert la copie gardée plutôt que de faire attendre
 

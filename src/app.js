@@ -3,7 +3,7 @@ import { CATALOGUE } from './catalogue.js';
 import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
-import { chercherSurLeWeb, telecharger, completerDimensions } from './web.js';
+import { chercherSurLeWeb, telecharger, completerDimensions, imagesProposees } from './web.js';
 import { MUSEES, appliquerReleve } from './musees.js';
 import { choisirFiche, recherchesPour } from './photo.js';
 import { lireImages, garderImage, oublierImage } from './images.js';
@@ -97,6 +97,15 @@ function fileDuJour() { return plan.fileDuJour(revisables(), new Date(), donnees
 function estDuJour(id, file = fileDuJour()) { return file.cartes.some((f) => f.id === id); }
 function minutesPour(n) { return Math.max(1, Math.round((n * SECONDES_PAR_CARTE) / 60)); }
 function annee(c) { return Number(/\d{4}/.exec(c.date)?.[0]) || 9999; }
+// Une œuvre est dans une rubrique si c'est sa catégorie, ou si l'un de ses tags la nomme, même en partie
+// (« art contemporain » → Contemporain, « autoportraits » → Autoportrait, « monde de l'art » → Mondes de l'art).
+const MOTIFS_RUBRIQUES = Object.fromEntries(Object.entries(NOMS_COURTS).map(([id, nom]) => {
+  const mots = normaliser(nom).split(' ').map((m) => m.replace(/s$/, ''));
+  return [id, new RegExp(`\\b${mots.map((m, i) => (i < mots.length - 1 ? `${m}s?` : m)).join(' ')}`)];
+}));
+function dansRubrique(c, id) {
+  return id === 'tout' || c.question === id || tagsDe(c).some((t) => MOTIFS_RUBRIQUES[id]?.test(normaliser(t)));
+}
 function tagsDe(c) {
   if (!cacheTags.has(c.id)) cacheTags.set(c.id, tagsEffectifs(c, donnees.tags[c.id]));
   return cacheTags.get(c.id);
@@ -198,7 +207,7 @@ function texteCherchable(c) {
 }
 function selection() {
   const mots = normaliser(rechercheMur).split(' ').filter(Boolean);
-  let liste = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  let liste = ordreDeBase().filter((c) => dansRubrique(c, filtre));
   if (mots.length) {
     // Les mots exacts d'abord ; si aucun, la recherche tolère une faute de frappe sur l'artiste, le titre, la date ou le lieu.
     const exactes = liste.filter((c) => { const t = texteCherchable(c); return mots.every((m) => t.includes(m)); });
@@ -306,7 +315,7 @@ function coteDuMur() {
   </aside>`;
 }
 function groupesFiltres(avecEffacer = true) {
-  const dansLaCategorie = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  const dansLaCategorie = ordreDeBase().filter((c) => dansRubrique(c, filtre));
   const compter = (valeurDe) => { const m = new Map(); for (const c of dansLaCategorie) { const v = valeurDe(c); m.set(v, (m.get(v) || 0) + 1); } return m; };
   const parSupport = [...compter((c) => supportDe(c) || 'Autre')].sort((a, b) => (a[0] === 'Autre') - (b[0] === 'Autre') || b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
   const groupe = (nom, cle, valeurs) => `<fieldset class="filtre-groupe"><legend>${nom}</legend><div class="tags tags-edition">${valeurs.map(([v, n]) => `<button type="button" class="tag tag-bouton tag-filtre" data-filtrer="${cle}:${ech(v)}" aria-pressed="${filtres[cle].has(v)}">${ech(v === 'Autre' ? v : v.charAt(0).toUpperCase() + v.slice(1))}<span class="puce-nombre">${n}</span></button>`).join('')}</div></fieldset>`;
@@ -1107,7 +1116,7 @@ function carteDepuisBrouillon(b, id) {
   if (b.suggestions?.length) c.suggestions = b.suggestions;
   if (b.liensMusees?.length) c.liens = b.liensMusees;
   if (b.diam && !c.forme) c.diam = nombre(b.diam);
-  if (b.imageLibre === false && estDuWeb(b.image)) c.imageSousDroits = true;
+  if ((b.imageLibre === false && estDuWeb(b.image)) || b.imageSousDroitsChoisie) c.imageSousDroits = true;
   if (c.forme === 'tondo' && c.h) { c.diam = c.h; c.l = c.l || c.h; }
   return c;
 }
@@ -1118,8 +1127,9 @@ function vueConfirmer() {
   const c = carteDepuisBrouillon(b, 'brouillon');
   const doutes = Object.values(b.doutes || {});
   const image = b.image
-    ? `<div class="apercu-recto"><div class="ambiance" style="background-image:url('${ech(b.image)}')"></div><img src="${ech(b.image)}" alt="${ech(b.alt || '')}"></div>`
-    : `<div class="sans-image"><p>Pas d'image trouvée pour cette œuvre. Enregistre-en une depuis le web puis choisis-la ici, maintenant ou plus tard depuis le mur.</p>
+    ? `<div class="apercu-recto"><div class="ambiance" style="background-image:url('${ech(b.image)}')"></div><img src="${ech(b.image)}" alt="${ech(b.alt || '')}"></div>
+       <button type="button" class="secondaire changer-image" data-action="changer-image">Ce n'est pas la bonne image ? En choisir une autre</button>`
+    : `<div class="sans-image"><button type="button" class="principal" data-action="changer-image"><span>Choisir une image</span></button><p>Pas d'image trouvée pour cette œuvre. Enregistre-en une depuis le web puis choisis-la ici, maintenant ou plus tard depuis le mur.</p>
         <a class="secondaire" href="${ech(rechercheDImages(c))}" target="_blank" rel="noopener">Chercher une image sur le web</a>
         <label class="secondaire fichier">Ajouter ma photo<input type="file" accept="image/*" data-image-brouillon class="cache"></label></div>`;
   return `<main class="page">
@@ -1160,6 +1170,7 @@ function vueValidation() {
     <h2 class="page-titre" tabindex="-1" data-focus>${b.edition ? 'Modifier la fiche' : b.source ? 'Corriger la fiche' : 'Ta nouvelle œuvre'}</h2>
     <p class="legende">${b.edition || b.source ? 'Corrige ce qui doit l\'être : une erreur apprise se paie le jour de l\'écrit.' : 'L\'artiste et le titre suffisent pour commencer. Le reste peut attendre.'}</p>
     ${img}
+    <button type="button" class="secondaire changer-image" data-action="changer-image">${b.image ? 'Changer l\'image' : 'Choisir une image'}</button>
     ${b.reconnue ? `<p class="doute-note">${ICONES.doute} ${ech(b.reconnue)}</p>` : ''}
     <form class="formulaire" data-formulaire>
       ${champ('artiste', 'Artiste', 'required autocomplete="off"')}
@@ -1173,7 +1184,6 @@ function vueValidation() {
         ${b.doutes?.dimensions ? `<span class="doute-note">${ICONES.doute} ${ech(b.doutes.dimensions)}</span>` : ''}
         ${champ('lieu', 'Lieu de conservation')}
         <label>Catégorie<select data-champ="question"><option value="" ${b.question ? '' : 'selected'}>Sans catégorie</option>${Object.entries(QUESTIONS).map(([id, nom]) => `<option value="${id}" ${b.question === id ? 'selected' : ''}>${ech(nom)}</option>`).join('')}</select></label>
-        <label>Image${b.image ? ' (remplacer)' : ''}<input type="file" accept="image/*" data-image-brouillon></label>
       </details>
       <p class="legende" id="erreur-formulaire" role="alert"></p>
       <button type="submit" class="principal"><span>${b.edition ? 'Enregistrer la fiche' : 'Ajouter au mur'}</span></button>
@@ -1181,6 +1191,91 @@ function vueValidation() {
     </form>
   </main>`;
 }
+
+// ---------- Choisir l'image d'une fiche ----------
+// Propositions automatiques (Wikidata, Commons, les Wikipédias), ou à la main : Google Images, puis
+// « Coller l'image copiée » (appui long > Copier sur téléphone, Copier l'image puis Ctrl+V sur ordinateur),
+// ou une photo de l'appareil. L'image choisie est copiée tout de suite sur l'appareil.
+let propositions = { pour: null, etat: 'rien', images: [] };
+function feuilleImages() {
+  const b = vue.brouillon;
+  if (!b) return;
+  const c = carteDepuisBrouillon(b, 'brouillon');
+  if (propositions.pour !== b) {
+    propositions = { pour: b, etat: 'cherche', images: [] };
+    imagesProposees(b).then((images) => { if (propositions.pour === b) { propositions.images = images; propositions.etat = 'fait'; if (document.querySelector('[data-feuille-images]')) feuilleImages(); } })
+      .catch(() => { if (propositions.pour === b) { propositions.etat = 'erreur'; if (document.querySelector('[data-feuille-images]')) feuilleImages(); } });
+  }
+  let f = document.querySelector('.feuille');
+  if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
+  const vignettes = propositions.images.map((i, n) => `<li><button type="button" class="choix-image" data-choisir-image="${n}" aria-label="Choisir l'image ${n + 1} (${ech(i.source)})"><img src="${ech(i.src)}" alt="" loading="lazy"><span>${ech(i.source)}</span></button></li>`).join('');
+  const etat = propositions.etat === 'cherche' ? 'Je cherche les images connues de cette œuvre…'
+    : propositions.etat === 'erreur' ? 'Les propositions n\'ont pas pu être chargées (connexion ?).'
+      : propositions.images.length ? 'Touche la bonne image.' : 'Aucune autre image connue pour cette œuvre : passe par Google Images ou par tes photos.';
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps feuille-images" role="dialog" aria-modal="true" aria-labelledby="titre-feuille" data-feuille-images>
+      <h2 id="titre-feuille" tabindex="-1">Choisir l'image</h2>
+      <p class="legende" role="status">${etat}</p>
+      ${vignettes ? `<ul class="choix-images">${vignettes}</ul>` : ''}
+      <div class="images-actions">
+        <a class="secondaire" href="${ech(rechercheDImages(c))}" target="_blank" rel="noopener">Chercher sur Google Images</a>
+        <button type="button" class="secondaire" data-action="coller-image">Coller l'image copiée</button>
+        <label class="secondaire fichier">Choisir dans mes photos<input type="file" accept="image/*" data-image-brouillon class="cache"></label>
+      </div>
+      <p class="legende">Sur Google Images : appui long sur la bonne image, « Copier », puis reviens ici et touche « Coller l'image copiée ». Sur ordinateur : clic droit, « Copier l'image », puis Ctrl+V ici.</p>
+      <button type="button" class="secondaire secondaire-discret" data-action="fermer-feuille">Garder l'image actuelle</button>
+    </div>`;
+  apostrophes(f);
+}
+async function poserImage(image) {
+  const b = vue.brouillon;
+  if (!b || !image) return;
+  lireBrouillon();
+  Object.assign(b, { image: image.src, ratio: image.ratio, imageLibre: undefined, imageMusee: false, attente: null, locale: null });
+  if (image.sousDroits) b.imageSousDroitsChoisie = true;
+  document.querySelector('.feuille')?.remove();
+  afficher();
+  toast('Image changée', false);
+}
+// Une image du web est copiée sur l'appareil ; si son site refuse, le serveur de Mayart la relaie.
+async function imageDepuisAdresse(adresse) {
+  try { return await lireImage(await telecharger(adresse)); } catch { /* le site refuse les appels d'une page : on passe par le serveur */ }
+  return lireImage(await telecharger(adresseServeur(`api/image?${new URLSearchParams({ url: adresse })}`)));
+}
+async function choisirProposition(n) {
+  const i = propositions.images[n];
+  if (!i) return;
+  toast('Copie de l\'image…', false);
+  try { const image = await imageDepuisAdresse(i.src); poserImage({ ...image, sousDroits: !i.libre }); } catch { toast('Cette image n\'a pas pu être copiée. Essaie une autre.', false); }
+}
+async function collerDepuis(donnees) {
+  const fichier = donnees.fichier;
+  try {
+    if (fichier) return poserImage(await lireImage(fichier));
+    const adresse = /https?:\/\/\S+/.exec(donnees.texte || '')?.[0];
+    if (adresse) { toast('Copie de l\'image…', false); return poserImage({ ...(await imageDepuisAdresse(adresse)), sousDroits: true }); }
+  } catch { return toast('Cette image n\'a pas pu être lue. Sur Google Images, ouvre l\'image en grand avant de la copier.', false); }
+  return toast('Rien à coller : copie d\'abord une image (appui long sur l\'image, « Copier »).', false);
+}
+async function collerImage() {
+  try {
+    const elements = await navigator.clipboard.read();
+    for (const el of elements) {
+      const type = el.types.find((t) => t.startsWith('image/'));
+      if (type) return collerDepuis({ fichier: await el.getType(type) });
+    }
+    for (const el of elements) if (el.types.includes('text/plain')) return collerDepuis({ texte: await (await el.getType('text/plain')).text() });
+    return collerDepuis({});
+  } catch {
+    try { return collerDepuis({ texte: await navigator.clipboard.readText() }); } catch { return toast('Le navigateur refuse l\'accès au presse-papiers. Enregistre l\'image puis passe par « Choisir dans mes photos ».', false); }
+  }
+}
+document.addEventListener('paste', (ev) => {
+  if (!document.querySelector('[data-feuille-images]')) return;
+  const fichier = [...(ev.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+  ev.preventDefault();
+  collerDepuis({ fichier, texte: ev.clipboardData?.getData('text') });
+});
 
 function lireImage(fichier) {
   return new Promise((resoudre, rejeter) => {
@@ -1442,7 +1537,7 @@ document.addEventListener('click', (ev) => {
     fermerToast();
     return selonAdresse();
   }
-  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau],[data-filtrer],[data-ordre]');
+  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau],[data-filtrer],[data-ordre],[data-choisir-image]');
   if (!el) {
     // Toucher la fiche, hors lien et bouton, retourne la carte comme toucher l'œuvre.
     if (ev.target.closest('[data-retour]') && !ev.target.closest('a, button, input')) retourner();
@@ -1451,6 +1546,7 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.ouvrir) return ouvrir(el.dataset.ouvrir);
   if (el.dataset.note) return noter(el.dataset.note);
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
+  if (el.dataset.choisirImage) return choisirProposition(Number(el.dataset.choisirImage));
   if (el.dataset.ordre) {
     filtres.ordre = filtres.ordre === el.dataset.ordre ? '' : el.dataset.ordre;
     return majFiltres(`[data-ordre="${el.dataset.ordre}"]`);
@@ -1505,6 +1601,8 @@ document.addEventListener('click', (ev) => {
     modifier: modifierCarte,
     'annuler-modification': () => aller(vue.retour?.nom === 'carte' && carte(vue.retour.id) ? vue.retour : { nom: 'mur' }),
     synchroniser: () => lancerSynchro(),
+    'changer-image': () => { feuilleImages(); document.getElementById('titre-feuille')?.focus(); },
+    'coller-image': () => collerImage(),
     'recharger-app': () => rechargerApp(el),
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
