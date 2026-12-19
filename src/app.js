@@ -294,34 +294,59 @@ function vueMur() {
     <div class="puces" role="group" aria-label="Catégories">${puce('tout', 'Tout')}${Object.entries(NOMS_COURTS).map(([id, nom]) => puce(id, nom)).join('')}</div>
     <div id="mur-corps">${corpsDuMur()}</div>
   </main>
-  <div class="bas">${navigation('mur')}</div>`;
+  <div class="bas">${navigation('mur')}${coteDuMur()}</div>`;
+}
+// Grand écran : catégories et filtres restent ouverts dans la colonne de gauche (sous la navigation).
+// Sur téléphone, cette colonne n'est pas affichée : les puces et la feuille « Filtrer » font le même travail.
+function coteDuMur() {
+  const puce = (id, texte) => `<button type="button" class="puce puce-cote" data-filtre="${id}" aria-pressed="${filtre === id}">${ech(texte)}</button>`;
+  return `<aside class="mur-cote" aria-label="Catégories et filtres">
+    <fieldset class="filtre-groupe"><legend>Catégories</legend><div class="puces-cote">${puce('tout', 'Tout')}${Object.entries(NOMS_COURTS).map(([id, nom]) => puce(id, nom)).join('')}</div></fieldset>
+    <div data-filtres-cote>${groupesFiltres()}</div>
+  </aside>`;
+}
+function groupesFiltres(avecEffacer = true) {
+  const dansLaCategorie = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  const compter = (valeurDe) => { const m = new Map(); for (const c of dansLaCategorie) { const v = valeurDe(c); m.set(v, (m.get(v) || 0) + 1); } return m; };
+  const parSupport = [...compter((c) => supportDe(c) || 'Autre')].sort((a, b) => (a[0] === 'Autre') - (b[0] === 'Autre') || b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
+  const groupe = (nom, cle, valeurs) => `<fieldset class="filtre-groupe"><legend>${nom}</legend><div class="tags tags-edition">${valeurs.map(([v, n]) => `<button type="button" class="tag tag-bouton tag-filtre" data-filtrer="${cle}:${ech(v)}" aria-pressed="${filtres[cle].has(v)}">${ech(v === 'Autre' ? v : v.charAt(0).toUpperCase() + v.slice(1))}<span class="puce-nombre">${n}</span></button>`).join('')}</div></fieldset>`;
+  return `<fieldset class="filtre-groupe"><legend>Date</legend><div class="tags tags-edition">${[['ancien', 'Du plus ancien'], ['recent', 'Du plus récent']].map(([v, nom]) => `<button type="button" class="tag tag-bouton tag-filtre" data-ordre="${v}" aria-pressed="${filtres.ordre === v}">${nom}</button>`).join('')}</div></fieldset>
+      ${groupe('Support', 'supports', parSupport)}
+      ${avecEffacer ? boutonEffacerFiltres() : ''}`;
+}
+const boutonEffacerFiltres = () => (nombreDeFiltres() ? '<button type="button" class="secondaire secondaire-discret" data-action="effacer-filtres">Effacer les filtres</button>' : '');
+// Après un changement de filtre : la feuille (téléphone) ou la colonne (grand écran) se redessine, le focus reste.
+function majFiltres(selecteur) {
+  const dansLaCote = Boolean(document.activeElement?.closest('[data-filtres-cote]'));
+  if (document.querySelector('.feuille')) feuilleFiltres();
+  const cote = document.querySelector('[data-filtres-cote]');
+  if (cote) { cote.innerHTML = groupesFiltres(); apostrophes(cote); }
+  majMur();
+  document.querySelector(`${dansLaCote ? '[data-filtres-cote]' : '.feuille'} ${selecteur}`)?.focus();
 }
 // Filtrer : pour l'instant un ordre par date (du plus ancien, du plus récent) et le support. D'autres critères viendront s'y ranger.
 function feuilleFiltres() {
   let f = document.querySelector('.feuille');
   if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
-  const dansLaCategorie = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
-  const compter = (valeurDe) => { const m = new Map(); for (const c of dansLaCategorie) { const v = valeurDe(c); m.set(v, (m.get(v) || 0) + 1); } return m; };
-  const parSupport = [...compter((c) => supportDe(c) || 'Autre')].sort((a, b) => (a[0] === 'Autre') - (b[0] === 'Autre') || b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
-  const groupe = (nom, cle, valeurs) => `<fieldset class="filtre-groupe"><legend>${nom}</legend><div class="tags tags-edition">${valeurs.map(([v, n]) => `<button type="button" class="tag tag-bouton tag-filtre" data-filtrer="${cle}:${ech(v)}" aria-pressed="${filtres[cle].has(v)}">${ech(v === 'Autre' || v === 'Sans date' ? v : v.charAt(0).toUpperCase() + v.slice(1))}<span class="puce-nombre">${n}</span></button>`).join('')}</div></fieldset>`;
   const n = selection().length;
   f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
     <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
       <h2 id="titre-feuille" tabindex="-1">Filtrer</h2>
-      <fieldset class="filtre-groupe"><legend>Date</legend><div class="tags tags-edition">${[['ancien', 'Du plus ancien'], ['recent', 'Du plus récent']].map(([v, nom]) => `<button type="button" class="tag tag-bouton tag-filtre" data-ordre="${v}" aria-pressed="${filtres.ordre === v}">${nom}</button>`).join('')}</div></fieldset>
-      ${groupe('Support', 'supports', parSupport)}
+      ${groupesFiltres(false)}
       <button type="button" class="principal" data-action="fermer-feuille"><span>Voir ${n > 1 ? `les ${n} œuvres` : n === 1 ? 'l\'œuvre' : 'le mur'}</span></button>
-      ${nombreDeFiltres() ? '<button type="button" class="secondaire secondaire-discret" data-action="effacer-filtres">Effacer les filtres</button>' : ''}
+      ${boutonEffacerFiltres()}
     </div>`;
   apostrophes(f);
 }
 
 // ---------- Carte : un seul objet, deux faces ----------
 function fermerToast() { document.querySelector('.toast')?.remove(); clearTimeout(minuterieToast); }
+const grandEcran = () => matchMedia('(min-width: 64em) and (hover: hover) and (pointer: fine)').matches;
 function ouvrir(id) {
   fermerToast();
   if (estDuJour(id)) return demarrerSeance(id);
-  return aller({ nom: 'carte', mode: 'feuilleter', id, face: 'recto' });
+  // Sur ordinateur, en feuilletant, la fiche est visible tout de suite (elle montre aussi l'œuvre, avec ses cotes).
+  return aller({ nom: 'carte', mode: 'feuilleter', id, face: grandEcran() ? 'verso' : 'recto' });
 }
 const seanceVide = () => ({ nom: 'carte', mode: 'seance', face: 'recto', debut: Date.now(), notes: { revoir: 0, difficile: 0, su: 0, facile: 0 }, revues: 0 });
 // Séance du jour : la file vient du planificateur. `premiere` : l'œuvre touchée sur le mur passe en tête.
@@ -559,7 +584,7 @@ function deplacer(sens) {
   if (liste.length < 2) return;
   sortie(sens > 0 ? -1 : 1);
   vue.id = liste[((i < 0 ? 0 : i) + sens + liste.length) % liste.length];
-  vue.face = 'recto';
+  vue.face = grandEcran() ? 'verso' : 'recto';
   afficher();
 }
 
@@ -1038,7 +1063,7 @@ function majResultats() {
   apostrophes(note);
 }
 function vueAjouter() {
-  return `<main class="page">
+  return `<main class="page page-ajouter">
     <h1 class="marque">MAYART</h1>
     <h2 class="page-titre" tabindex="-1" data-focus>Ajouter une œuvre</h2>
     <label class="champ-recherche">Cherche l'œuvre : l'image et la fiche arrivent toutes seules
@@ -1049,6 +1074,7 @@ function vueAjouter() {
       <label class="principal fichier">${ICONES.appareil}<span>Prendre une photo</span><input type="file" accept="image/*" capture="environment" data-photo class="cache"></label>
       <label class="secondaire fichier">Choisir dans mes photos<input type="file" accept="image/*" data-photo class="cache"></label>
     </div>
+    <p class="legende legende-depot">Sur ordinateur, tu peux aussi glisser une image ici depuis ton bureau.</p>
     <p class="legende" id="note-web" data-web="${web.etat}">${noteWeb()}</p>
   </main>
   <div class="bas">${navigation('ajouter')}</div>`;
@@ -1411,14 +1437,12 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
   if (el.dataset.ordre) {
     filtres.ordre = filtres.ordre === el.dataset.ordre ? '' : el.dataset.ordre;
-    feuilleFiltres(); majMur();
-    return document.querySelector(`.feuille [data-ordre="${el.dataset.ordre}"]`)?.focus();
+    return majFiltres(`[data-ordre="${el.dataset.ordre}"]`);
   }
   if (el.dataset.filtrer) {
     const [cle, ...reste] = el.dataset.filtrer.split(':'); const valeur = reste.join(':');
     if (!filtres[cle].delete(valeur)) filtres[cle].add(valeur);
-    feuilleFiltres(); majMur();
-    return document.querySelector(`.feuille [data-filtrer="${CSS.escape(el.dataset.filtrer)}"]`)?.focus();
+    return majFiltres(`[data-filtrer="${CSS.escape(el.dataset.filtrer)}"]`);
   }
   if (el.dataset.revision) return reviser(el.dataset.revision);
   if (el.dataset.choix) return repondre(Number(el.dataset.choix));
@@ -1458,7 +1482,7 @@ document.addEventListener('click', (ev) => {
     'fermer-feuille': fermerFeuille,
     'remplir-moi-meme': () => aller({ nom: 'validation', brouillon: brouillonPhoto(vue.photo) }),
     filtrer: () => { feuilleFiltres(); document.getElementById('titre-feuille').focus(); },
-    'effacer-filtres': () => { effacerFiltres(); feuilleFiltres(); majMur(); document.getElementById('titre-feuille').focus(); },
+    'effacer-filtres': () => { const dansLaCote = Boolean(el.closest('[data-filtres-cote]')); effacerFiltres(); majFiltres('legend'); (dansLaCote ? document.querySelector('[data-filtres-cote] .tag-filtre') : document.getElementById('titre-feuille'))?.focus(); },
     'tout-montrer': () => { rechercheMur = ''; effacerFiltres(); afficher(); racine.querySelector('[data-recherche-mur]')?.focus({ preventScroll: true }); },
     'fermer-conseil': () => { donnees.conseilIPhoneVu = true; ecrire(donnees); racine.querySelector('.conseil')?.remove(); },
     commentaire: feuilleCommentaire,
@@ -1477,6 +1501,24 @@ document.addEventListener('click', (ev) => {
     'annuler-ajout': () => aller({ nom: 'ajouter' }),
   };
   actions[el.dataset.action]?.();
+});
+
+// Ordinateur : une image glissée depuis le bureau sur la page Ajouter (ou sur le mur) part en reconnaissance,
+// comme une photo choisie.
+const fichierImage = (ev) => [...(ev.dataTransfer?.items || [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+document.addEventListener('dragover', (ev) => {
+  if (!['mur', 'ajouter'].includes(vue.nom) || !fichierImage(ev)) return;
+  ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; document.body.classList.add('depot');
+});
+document.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) document.body.classList.remove('depot'); });
+document.addEventListener('drop', async (ev) => {
+  document.body.classList.remove('depot');
+  const fichier = [...(ev.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'));
+  if (!['mur', 'ajouter'].includes(vue.nom) || !fichier) return;
+  ev.preventDefault();
+  let i;
+  try { i = await lireImage(fichier); } catch { toast('Cette image n\'a pas pu être lue', false); return; }
+  reconnaitrePhoto(i);
 });
 
 document.addEventListener('change', async (ev) => {
@@ -1547,6 +1589,8 @@ document.addEventListener('keydown', (ev) => {
   }
   if (ev.target.matches('input, select, textarea') || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (document.querySelector('.feuille, .plein')) return;
+  if (vue.nom === 'mur' && ev.key === '/') { ev.preventDefault(); return racine.querySelector('[data-recherche-mur]')?.focus(); }
+  if (vue.nom === 'carte' && (ev.key === 'e' || ev.key === 'f')) return racine.querySelector(`[data-action="${ev.key === 'e' ? 'modifier' : 'plein'}"]`)?.click();
   if (vue.nom === 'quiz') {
     if ('1234'.includes(ev.key)) return repondre(Number(ev.key) - 1);
     if (ev.key === 'Enter' && !ev.target.closest('button, a')) return quizSuivant();

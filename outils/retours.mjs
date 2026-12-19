@@ -41,12 +41,12 @@ await p.fill('[data-recherche-mur]', 'zzzz'); await p.waitForTimeout(100);
 console.log('« zzzz » :', await texte(p, '.mur-vide')); await shot(p, 'r-mur-vide');
 await clic(p, '[data-action="tout-montrer"]'); await p.waitForTimeout(100);
 await p.tap('[data-action="filtrer"]'); await p.waitForSelector('.feuille'); await shot(p, 'r-filtres');
-console.log('filtres proposés :', await p.evaluate(() => [...document.querySelectorAll('.filtre-groupe')].map((g) => `${g.querySelector('legend').textContent} : ${[...g.querySelectorAll('button')].map((b) => b.textContent).join(', ')}`).join(' || ')));
-await clic(p, '[data-ordre="ancien"]'); await p.waitForTimeout(100);
+console.log('filtres proposés :', await p.evaluate(() => [...document.querySelectorAll('.feuille .filtre-groupe')].map((g) => `${g.querySelector('legend').textContent} : ${[...g.querySelectorAll('button')].map((b) => b.textContent).join(', ')}`).join(' || ')));
+await clic(p, '.feuille [data-ordre="ancien"]'); await p.waitForTimeout(100);
 console.log('du plus ancien, 4 premières :', await p.evaluate(() => [...document.querySelectorAll('#mur-corps .tuile')].slice(0, 4).map((t) => t.getAttribute('aria-label').slice(0, 40))));
-await clic(p, '[data-ordre="recent"]'); await p.waitForTimeout(100);
-console.log('du plus récent, 4 premières :', await p.evaluate(() => [...document.querySelectorAll('#mur-corps .tuile')].slice(0, 4).map((t) => t.getAttribute('aria-label').slice(0, 40))), '| un seul ordre actif :', await p.evaluate(() => document.querySelectorAll('[data-ordre][aria-pressed="true"]').length));
-await clic(p, '[data-filtrer="supports:toile"]'); await p.waitForTimeout(100);
+await clic(p, '.feuille [data-ordre="recent"]'); await p.waitForTimeout(100);
+console.log('du plus récent, 4 premières :', await p.evaluate(() => [...document.querySelectorAll('#mur-corps .tuile')].slice(0, 4).map((t) => t.getAttribute('aria-label').slice(0, 40))), '| un seul ordre actif :', await p.evaluate(() => document.querySelectorAll('.feuille [data-ordre][aria-pressed="true"]').length));
+await clic(p, '.feuille [data-filtrer="supports:toile"]'); await p.waitForTimeout(100);
 console.log('récent + toile :', await texte(p, '.feuille .principal'), '| focus gardé sur le filtre :', await p.evaluate(() => document.activeElement.dataset.filtrer));
 await clic(p, '.feuille .principal'); await p.waitForTimeout(100);
 console.log('mur filtré :', await tuiles(p), '| pastille :', await texte(p, '.pastille-nombre')); await shot(p, 'r-mur-filtre');
@@ -54,8 +54,8 @@ console.log('mur filtré :', await tuiles(p), '| pastille :', await texte(p, '.p
 await clic(p, '.tuile:not(:has(.etiquette))').catch(() => {});
 await clic(p, '[data-action="tout-montrer"]').catch(() => {});
 await p.goto(URL); await p.waitForSelector('.tuile');
-for (const cat of ['figurations', 'contemporain', 'mondes']) { await clic(p, `[data-filtre="${cat}"]`); await p.waitForTimeout(80); console.log(`catégorie ${cat} :`, (await tuiles(p)).length, 'tuile(s) |', await texte(p, '.info-mur') || await texte(p, '.sans-liste h2')); }
-await clic(p, '[data-filtre="tout"]');
+for (const cat of ['figurations', 'contemporain', 'mondes']) { await clic(p, `.mur [data-filtre="${cat}"]`); await p.waitForTimeout(80); console.log(`catégorie ${cat} :`, (await tuiles(p)).length, 'tuile(s) |', await texte(p, '.info-mur') || await texte(p, '.sans-liste h2')); }
+await clic(p, '.mur [data-filtre="tout"]');
 
 // ---------- Fiche : modifier, profondeur, commentaire, tags ----------
 await ouvreVerso(p, 'eyck');
@@ -82,7 +82,7 @@ await clic(p, '[data-action="fermer-feuille"].secondaire'); await clic(p, '[data
 await ouvreVerso(p, 'durer'); await p.tap('[data-action="tags"]'); await p.waitForSelector('.feuille');
 console.log('proposés pour Dürer :', await p.evaluate(() => [...document.querySelectorAll('[data-ajouter-tag]')].map((b) => b.dataset.ajouterTag).join(', ') || '(aucun)')); await shot(p, 'r-tags');
 await clic(p, '[data-action="fermer-feuille"].secondaire'); await clic(p, '[data-action="fermer"]'); await p.waitForSelector('.mur');
-await clic(p, '[data-filtre="mondes"]'); await p.waitForTimeout(80); console.log('Mondes de l\'art après reclassement :', await tuiles(p)); await clic(p, '[data-filtre="tout"]');
+await clic(p, '.mur [data-filtre="mondes"]'); await p.waitForTimeout(80); console.log('Mondes de l\'art après reclassement :', await tuiles(p)); await clic(p, '.mur [data-filtre="tout"]');
 // Toutes les fiches, avec un commentaire partout : aucune ne défile, à quatre tailles.
 for (const [w, h] of [[360, 640], [390, 844], [430, 932]]) {
   const q = await appareil(w, h, {});
@@ -109,7 +109,7 @@ await relier(o); await o.waitForTimeout(2600); console.log('ordinateur, sans rie
 await o.click('.nav a[href="#mur"]'); await o.waitForSelector('.tuile');
 const lire = (page) => page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mayart-proto-v1')); return { commentaire: (d.commentaires.eyck || '').slice(0, 20), tags: d.tags.eyck?.ajoutes, correction: d.modifiees.eyck, supprimees: d.supprimees, journal: d.journal.length }; });
 console.log('ordinateur, reçu du téléphone :', JSON.stringify(await lire(o)));
-await o.click('[data-filtre="mondes"]'); await o.waitForTimeout(80); console.log('ordinateur, Mondes de l\'art :', await tuiles(o)); await o.click('[data-filtre="tout"]');
+await o.click('.puce-cote[data-filtre="mondes"]'); await o.waitForTimeout(80); console.log('ordinateur, Mondes de l\'art :', await tuiles(o)); await o.click('.puce-cote[data-filtre="tout"]');
 // Le téléphone reçoit la suppression faite sur l'ordinateur.
 await synchroniser(p); await clic(p, '.nav a[href="#mur"]'); await p.waitForSelector('.tuile');
 console.log('téléphone, Poussin supprimé là-bas :', !(await tuiles(p)).includes('poussin'));

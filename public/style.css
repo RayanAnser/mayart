@@ -590,6 +590,60 @@ label > .doute-note { margin-top: 0; }
 @media (min-width: 60em) {
   .grille { columns: 4; }
 }
+/* ---------- Ordinateur : navigation, catégories et filtres dans une colonne à gauche ----------
+   Le mur prend toute la largeur restante ; Révisions et Ajouter s'élargissent. Le téléphone ne change pas. */
+.mur-cote, .legende-depot { display: none; }
+@media (min-width: 64em) {
+  :root { --cote: 16rem; }
+  .bas {
+    left: 0; right: auto; top: 0; bottom: 0; width: var(--cote); box-sizing: border-box; overflow-y: auto;
+    padding: calc(var(--e6) + var(--haut) + 3.5rem) var(--e5) var(--e5); background: var(--fond); border-right: 1px solid var(--filet); z-index: 3;
+  }
+  .nav { grid-template-columns: 1fr; gap: var(--e1); max-width: none; padding: 0; }
+  .nav a { justify-items: start; min-height: 2.75rem; padding: 0 var(--e3); border-bottom: 0; border-radius: var(--r1); font-size: 1rem; }
+  .nav a:hover { background: var(--paillasse); color: var(--texte); }
+  .nav a[aria-current="page"] { background: var(--paillasse); color: var(--texte); box-shadow: inset 3px 0 0 var(--texte); }
+  .nav a.nav-plus { order: 3; width: auto; height: 2.75rem; margin-top: var(--e3); display: flex; align-items: center; gap: var(--e2); border-radius: 1.375rem; }
+  .nav a.nav-plus::after { content: "Ajouter une œuvre"; font-size: .9375rem; }
+  .nav a.nav-plus:hover, .nav a.nav-plus[aria-current="page"] { background: var(--texte); color: var(--fond); box-shadow: none; }
+  .nav a.nav-plus:hover { opacity: .9; }
+  .mur-cote { display: block; margin-top: var(--e5); padding-top: var(--e2); border-top: 1px solid var(--filet); }
+  .puces-cote { display: flex; flex-direction: column; align-items: stretch; gap: var(--e1); margin-top: var(--e2); }
+  .puce-cote { justify-content: flex-start; border-color: transparent; min-height: 2.5rem; }
+  .puce-cote:hover { background: var(--paillasse); }
+  .puce-cote[aria-pressed="true"]:hover { background: var(--texte); }
+  .mur-cote .tags { margin-top: var(--e2); }
+  .mur-cote .secondaire-discret { margin-top: var(--e3); padding: 0; min-height: 2.75rem; width: auto; justify-content: flex-start; }
+
+  /* Le nom de l'app ouvre la colonne, à la hauteur de la recherche. */
+  .mur .marque, .page .marque { position: fixed; left: var(--e5); top: calc(var(--e5) + var(--haut)); margin: 0; z-index: 6; }
+  .mur { max-width: none; margin: 0 0 0 var(--cote); padding: calc(var(--e4) + var(--haut)) var(--e6) var(--e6); }
+  .mur-tete { position: sticky; top: 0; z-index: 4; padding: var(--e3) 0; margin-top: calc(-1 * var(--e3)); background: var(--fond); }
+  .mur-actions { max-width: 40rem; }
+  .mur .puces, .icone-filtre { display: none; }
+  .grille { columns: 4; column-gap: var(--e4); }
+  .tuile { margin-bottom: var(--e4); }
+  .page { max-width: calc(40rem + var(--cote)); padding-left: calc(var(--cote) + var(--e6)); padding-right: var(--e6); padding-bottom: var(--e6); }
+  .page .page-titre { margin-top: var(--e2); }
+
+  .page-revisions { max-width: calc(72rem + var(--cote)); min-height: auto; padding-bottom: var(--e6); }
+  .page-revisions .modes { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 17rem; flex: none; }
+
+  .page-ajouter { max-width: calc(64rem + var(--cote)); }
+  .page-ajouter .champ-recherche input { max-width: 40rem; }
+  .page-ajouter .resultats { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: var(--e4); }
+  .page-ajouter .resultat { grid-template-columns: 1fr; align-items: start; align-content: start; height: 100%; padding: var(--e2); }
+  .page-ajouter .resultat img, .page-ajouter .resultat-vide { width: 100%; height: 13rem; border-radius: var(--r1); }
+  .page-ajouter .resultat img { object-fit: contain; object-position: center; background: var(--fond); }
+  .page-ajouter .resultat-texte { padding: 0 var(--e1) var(--e1); }
+  .page-ajouter .resultat:hover:not(:disabled) { border-color: var(--texte); }
+  .page-ajouter .photos { max-width: 40rem; }
+  .legende-depot { display: block; }
+  body.depot::after { content: "Dépose l'image : je cherche quelle œuvre c'est"; position: fixed; inset: var(--e4); z-index: 50; display: grid; place-items: center; border: 3px dashed var(--texte); border-radius: var(--r2); background: color-mix(in srgb, var(--fond) 85%, transparent); font: 800 1.5rem var(--titre); pointer-events: none; }
+}
+@media (min-width: 90em) { .grille { columns: 5; } }
+@media (min-width: 120em) { .grille { columns: 6; } }
+
 @media (hover: hover) and (pointer: fine) {
   .note kbd, .choix kbd { display: block; font: 400 .6875rem var(--courant); color: var(--texte2); }
   .note kbd { position: absolute; right: .375rem; top: .1875rem; }
