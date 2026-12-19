@@ -105,6 +105,8 @@ createServer(async (requete, reponse) => {
       const cors = entetesCors(requete);
       if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }
       if (tropDEnvois(ipDe(requete), SYNCHROS_PAR_HEURE, synchros)) { json(reponse, 429, { erreur: 'limite' }, cors); return; }
+      // ?explique=1 : ce qui a été essayé, page par page (pour régler la liste des musées).
+      if (url.searchParams.has('explique')) { const journal = []; const v = await trouverVignette(url.searchParams.getAll('page'), fetch, journal); json(reponse, 200, { trouve: v?.page || null, journal }, cors); return; }
       const v = await trouverVignette(url.searchParams.getAll('page'));
       if (!v) { json(reponse, 404, { erreur: 'aucune image' }, { ...cors, 'Cache-Control': 'public, max-age=3600' }); return; }
       reponse.writeHead(200, { ...cors, 'Content-Type': v.type, 'Content-Length': v.corps.length, 'Cache-Control': 'public, max-age=604800', 'X-Mayart-Page': encodeURI(v.page) }).end(v.corps);

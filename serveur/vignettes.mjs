@@ -8,6 +8,7 @@ const PATIENCE_PAGE = 7000;
 const PATIENCE_IMAGE = 9000;
 const PAGE_MAX = 3 * 1024 * 1024;
 const IMAGE_MAX = 12 * 1024 * 1024;
+// Le serveur se présente pour ce qu'il est. Un musée qui refuse les robots est respecté : l'œuvre reste sans image.
 const ENTETES = { 'User-Agent': 'Mozilla/5.0 (compatible; Mayart/1.0; cartes de revision)', 'Accept-Language': 'fr,en;q=0.8' };
 // Une image d'aperçu générique (logo, bandeau du site) ne montre pas l'œuvre.
 const GENERIQUE = /(logo|default|placeholder|favicon|share[-_]?image|og[-_]?default|social[-_]?(card|share))/i;
@@ -79,28 +80,42 @@ function garder(cle, valeur) {
   memoire.set(cle, { t: Date.now(), valeur }); tailleMemoire += taille;
 }
 
-export async function trouverVignette(pages, appel = fetch) {
+// Une redirection vers l'accueil du site ou vers une page parente (la fiche de l'artiste quand l'œuvre est
+// « restreinte ») ne montre plus l'œuvre demandée.
+export function pageDeriveeAilleurs(demandee, obtenue) {
+  const a = new URL(demandee); const b = new URL(obtenue);
+  const segments = (u) => u.pathname.split('/').filter(Boolean);
+  // Une page dont l'œuvre est dans le fragment (#/artwork/…) est une application : son aperçu est celui du site.
+  if (a.hash.startsWith('#/')) return true;
+  if (/restricted/i.test(b.search)) return true;
+  if (a.pathname === b.pathname || segments(b).length >= segments(a).length) return false;
+  return true;
+}
+
+export async function trouverVignette(pages, appel = fetch, journal = null) {
   const liste = [...new Set((pages || []).filter((p) => typeof p === 'string' && p.length < 600 && hoteAccepte(p)))].slice(0, 4);
   if (!liste.length) return null;
   const cle = liste.join(' ');
   const garde = memoire.get(cle);
-  if (garde && Date.now() - garde.t < JOUR) return garde.valeur;
+  if (garde && Date.now() - garde.t < JOUR && !journal) return garde.valeur;
+  const noter = (page, raison) => journal?.push(`${page} : ${raison}`);
   let trouve = null;
   for (const page of liste) {
     try {
       const { reponse, adresse } = await suivre(page, { headers: { ...ENTETES, Accept: 'text/html' }, signal: AbortSignal.timeout(PATIENCE_PAGE) }, appel);
-      if (!reponse.ok || !/html/i.test(reponse.headers.get('content-type') || '')) continue;
+      if (!reponse.ok || !/html/i.test(reponse.headers.get('content-type') || '')) { noter(page, `page ${reponse.status} ${reponse.headers.get('content-type')}`); continue; }
+      if (pageDeriveeAilleurs(page, adresse)) { noter(page, `redirigée vers ${adresse}`); continue; }
       const image = imageDeLaPage((await lireLimite(reponse, PAGE_MAX)).toString('utf8'), adresse);
-      if (!image) continue;
+      if (!image) { noter(page, 'pas d\'image d\'aperçu'); continue; }
       // L'image peut être servie par un autre domaine (CDN du musée) : seule la page doit être d'un site accepté.
       const { reponse: r } = await suivre(image, { headers: { ...ENTETES, Accept: 'image/avif,image/webp,image/*', Referer: adresse }, signal: AbortSignal.timeout(PATIENCE_IMAGE) }, appel, adressePublique);
       const type = r.headers.get('content-type') || '';
-      if (!r.ok || !/^image\//i.test(type) || /svg/i.test(type)) continue;
+      if (!r.ok || !/^image\//i.test(type) || /svg/i.test(type)) { noter(page, `image ${r.status} ${type} ${image}`); continue; }
       const corps = await lireLimite(r, IMAGE_MAX);
-      if (corps.length < 2000) continue; // pixel de suivi, icône
+      if (corps.length < 2000) { noter(page, 'image minuscule'); continue; } // pixel de suivi, icône
       trouve = { type, corps, page: adresse };
       break;
-    } catch { /* page suivante */ }
+    } catch (e) { noter(page, `erreur ${e.message}`); }
   }
   garder(cle, trouve);
   return trouve;

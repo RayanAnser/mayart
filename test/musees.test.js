@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { depuisLouvre, depuisMet, depuisCleveland, depuisChicago, appliquerReleve, identifiantsMusees, pagesPourImage, hoteAccepte } from '../src/musees.js';
 import { lireFicheMusee } from '../serveur/musees.mjs';
-import { imageDeLaPage, trouverVignette } from '../serveur/vignettes.mjs';
+import { imageDeLaPage, trouverVignette, pageDeriveeAilleurs } from '../serveur/vignettes.mjs';
 
 test('Louvre : mètres convertis, cotes « avec accessoire » ignorées, fourchette de dates', () => {
   const r = depuisLouvre({
@@ -89,4 +89,11 @@ test('le serveur renvoie l\'image trouvée sur la page du musée, et refuse une 
   assert.equal(v.type, 'image/jpeg'); assert.equal(v.corps.length, 5000);
   assert.equal(await trouverVignette(['https://www.moma.org/collection/works/2'], appel), null);
   assert.equal(await trouverVignette(['https://evil.example.com/'], appel), null);
+});
+
+test('une redirection vers l\'accueil ou vers la page de l\'artiste ne compte pas comme la page de l\'œuvre', () => {
+  assert.equal(pageDeriveeAilleurs('https://www.navigart.fr/grenoble-collections/#/artwork/1/', 'https://www.navigart.fr/grenoble-collections/'), true);
+  assert.equal(pageDeriveeAilleurs('https://www.wikiart.org/en/basquiat/slave-auction-1982', 'https://www.wikiart.org/en/basquiat?artworkRestricted=True'), true);
+  assert.equal(pageDeriveeAilleurs('https://www.sfmoma.org/artwork/97.677', 'https://www.sfmoma.org/artwork/97.677/'), false);
+  assert.equal(pageDeriveeAilleurs('https://www.moma.org/a/b/c', 'https://www.moma.org/'), true);
 });
