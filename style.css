@@ -590,6 +590,18 @@ label > .doute-note { margin-top: 0; }
 @media (min-width: 60em) {
   .grille { columns: 4; }
 }
+/* ---------- Choisir l'image d'une fiche ---------- */
+.changer-image { margin-top: var(--e2); }
+.sans-image .principal { margin-bottom: var(--e2); }
+.feuille-images .choix-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: var(--e2); margin: var(--e3) 0 0; padding: 0; list-style: none; max-height: 46vh; overflow-y: auto; }
+.choix-image { display: flex; flex-direction: column; gap: .25rem; width: 100%; padding: .25rem; background: var(--paillasse); border: 1px solid var(--filet); border-radius: var(--r1); text-align: left; }
+.choix-image img { width: 100%; height: 7rem; object-fit: contain; background: var(--fond); border-radius: .375rem; }
+.choix-image span { font-size: .6875rem; line-height: 1.2; color: var(--texte2); overflow-wrap: anywhere; }
+.choix-image:hover { border-color: var(--texte); }
+.images-actions { display: grid; gap: var(--e2); margin-top: var(--e4); }
+.images-actions .secondaire { margin-top: 0; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.feuille-images > .legende { margin-top: var(--e2); }
+
 /* ---------- Ordinateur : navigation, catégories et filtres dans une colonne à gauche ----------
    Le mur prend toute la largeur restante ; Révisions et Ajouter s'élargissent. Le téléphone ne change pas. */
 .mur-cote, .legende-depot { display: none; }
