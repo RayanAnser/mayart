@@ -994,7 +994,7 @@ function chercherSurInternet() {
       const r = await chercherSurLeWeb(demande, { signal: controleur.signal });
       if (controleur.signal.aborted) return;
       // Si la saisie a continué entre-temps, une autre recherche attend déjà : on garde l'état « en cours ».
-      web = { etat: 'direct', pour: demande, resultats: r.resultats, suggestion: r.suggestion, enCours: recherche.trim() !== demande && recherche.trim().length >= 3 };
+      web = { etat: 'direct', pour: demande, resultats: r.resultats.map(avecImageDuMusee), suggestion: r.suggestion, enCours: recherche.trim() !== demande && recherche.trim().length >= 3 };
     } catch {
       if (controleur.signal.aborted && !tropLong) return; // remplacée par une recherche plus récente
       web = { etat: 'coupe', pour: '', resultats: [], suggestion: null, enCours: false };
@@ -1003,6 +1003,22 @@ function chercherSurInternet() {
   }, DELAI_WEB);
 }
 
+// Œuvre sous droits : ni Wikidata ni Wikipédia n'ont son image, mais la page du musée la montre. Le serveur de
+// Mayart va la chercher (api/vignette) ; s'il ne la trouve pas, la ligne retombe sur « Sans image ».
+function avecImageDuMusee(r) {
+  if (r.image || !r.pagesImage?.length) return r;
+  const adresse = new URL(adresseServeur(`api/vignette?${r.pagesImage.map((p) => `page=${encodeURIComponent(p)}`).join('&')}`), location.href).href;
+  return { ...r, image: adresse, imageLibre: false, imageMusee: true };
+}
+document.addEventListener('error', (ev) => {
+  const img = ev.target;
+  if (!(img instanceof HTMLImageElement) || !img.closest('.resultat')) return;
+  const r = web.resultats.find((x) => x.image === img.getAttribute('src'));
+  if (r) Object.assign(r, { image: null, imageMusee: false, imageLibre: undefined });
+  const vide = document.createElement('span'); vide.className = 'resultat-vide'; vide.setAttribute('aria-hidden', 'true'); vide.innerHTML = ICONES.image;
+  img.replaceWith(vide);
+  const note = vide.parentElement?.querySelector('.resultat-note'); if (note) note.textContent = 'Sans image : avec ta photo';
+}, true);
 function resultatsAffiches() {
   const demande = recherche.trim();
   const { resultats: locaux, suggestions } = chercher(recherche, CATALOGUE);
@@ -1032,7 +1048,7 @@ function listeResultats() {
   const surLeMur = (r) => Boolean(carteDuMur(r));
   // Une œuvre déjà sur le mur mais sans image : le résultat sert à lui donner celle trouvée sur le web.
   const aCompleter = (r) => { const c = carteDuMur(r); return c && !imageDe(c) && estDuWeb(r.image) ? c : null; };
-  const note = (r) => (aCompleter(r) ? 'Déjà sur le mur, sans image : lui donner celle-ci' : surLeMur(r) ? 'Déjà sur le mur' : !r.image ? 'Sans image : avec ta photo' : r.imageLibre === false ? 'Image sous droits, usage personnel' : '');
+  const note = (r) => (aCompleter(r) ? 'Déjà sur le mur, sans image : lui donner celle-ci' : surLeMur(r) ? 'Déjà sur le mur' : !r.image ? 'Sans image : avec ta photo' : r.imageMusee ? 'Image du site du musée, usage personnel' : r.imageLibre === false ? 'Image sous droits, usage personnel' : '');
   const ligne = (r) => `<li><button type="button" class="resultat" data-resultat="${ech(r.id)}" ${aCompleter(r) ? `data-image-pour="${ech(aCompleter(r).id)}"` : surLeMur(r) ? 'disabled' : ''}>
       ${r.image ? `<img src="${ech(r.image)}" alt="" loading="lazy">` : `<span class="resultat-vide" aria-hidden="true">${ICONES.image}</span>`}
       <span class="resultat-texte"><b>${ech(r.artiste || 'Artiste à renseigner')}</b><span>${ech(r.titre)}${r.date && r.date !== 'À renseigner' ? `, ${ech(r.date)}` : ''}</span>
