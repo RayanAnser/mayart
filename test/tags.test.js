@@ -47,3 +47,25 @@ test('retirer un tag ajouté à la main le supprime vraiment', () => {
   perso = retirerTag(perso, 'regard', eyck);
   assert.deepEqual(perso, { ajoutes: [], retires: [] });
 });
+
+test('le support d\'une œuvre vient de sa technique, sculptures comprises', async () => {
+  const { supportDe } = await import('../src/tags.js');
+  assert.equal(supportDe({ technique: 'Huile sur toile' }), 'toile');
+  assert.equal(supportDe({ technique: 'Pierre noire sur papier' }), 'papier');
+  assert.equal(supportDe({ technique: 'Bronze' }), 'bronze');
+  assert.equal(supportDe({ technique: 'À renseigner' }), null);
+});
+
+test('les tags proposés viennent de l\'œuvre et de ses voisines, jamais des artistes ou des villes des autres', async () => {
+  const { tagsSuggeres } = await import('../src/tags.js');
+  const durer = CARTES.find((c) => c.id === 'durer');
+  const autres = [
+    { carte: eyck, ajoutes: ['regard direct'] }, // même siècle, même catégorie
+    { carte: atelier, ajoutes: ['allégorie réelle'] }, // même catégorie seulement
+    { carte: { id: 'x', artiste: 'Louise Bourgeois', date: '1999', question: 'contemporain' }, ajoutes: ['araignée'] },
+    { carte: durer, ajoutes: ['déjà à moi'] },
+  ];
+  const proposes = tagsSuggeres({ ...durer, suggestions: ['peinture', 'Renaissance allemande', 'huile'] }, tagsAuto(durer), autres);
+  assert.deepEqual(proposes, ['peinture', 'Renaissance allemande', 'autoportrait', 'regard direct', 'allégorie réelle', 'araignée']);
+  assert.ok(!proposes.includes('Jan van Eyck') && !proposes.includes('Londres'));
+});

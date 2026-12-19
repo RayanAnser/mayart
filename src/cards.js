@@ -1,15 +1,29 @@
 // Jeu de départ du prototype. Une carte = une œuvre.
-// `h`, `l`, `diam` sont en centimètres et servent aux cotes et au dessin d'échelle.
+// `h`, `l`, `p` (profondeur) et `diam` sont en centimètres et servent aux cotes.
 // `doutes` : pour chaque champ incertain, la raison affichée sur la fiche.
 // `source.verifiee` n'est vrai que si la donnée a été confrontée au musée qui conserve l'œuvre.
 // Les textes alternatifs décrivent l'image sans nommer l'œuvre ni l'artiste.
 
 export const WD = (q) => ({ nom: 'Wikidata', url: `https://www.wikidata.org/wiki/${q}`, verifiee: false });
 
+// Les catégories du mur : les deux questions du programme, puis deux catégories libres.
 export const QUESTIONS = {
   autoportrait: 'Pratiques de l\'autoportrait',
   figurations: 'Les figurations, 1960 à nos jours',
+  contemporain: 'Contemporain',
+  mondes: 'Mondes de l\'art',
 };
+export const NOMS_COURTS = { autoportrait: 'Autoportrait', figurations: 'Figurations', contemporain: 'Contemporain', mondes: 'Mondes de l\'art' };
+
+// Catégorie proposée pour une fiche qui arrive sans catégorie choisie : un autoportrait d'avant 1960 va dans
+// « Autoportrait », toute œuvre de 1960 ou après dans « Contemporain ». Le reste n'est pas classé (visible sous « Tout »).
+const AUTOPORTRAIT = /auto[- ]?portrait|self[- ]?portrait|portrait de l['’]artiste|selbstbildnis|autorretrato|autoritratto/i;
+export function categorieProposee(c) {
+  const an = Number(/\d{4}/.exec(String(c.date ?? ''))?.[0]);
+  if (an >= 1960) return 'contemporain';
+  if (c.autoportrait || AUTOPORTRAIT.test(`${c.titre ?? ''} ${c.titreAlt ?? ''}`)) return 'autoportrait';
+  return '';
+}
 
 export const CARTES = [
   {

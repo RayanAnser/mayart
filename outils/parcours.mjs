@@ -70,7 +70,7 @@ if (veut('etats')) {
   await clic(p, '.doute'); await p.waitForTimeout(200); await shot(p, 'etat-doute');
   await p.evaluate(() => document.querySelector('.toast')?.remove());
   // Tags à la demande : ouvrir la feuille, ajouter « allégorie réelle », retirer « grand format ».
-  await p.tap('.tag-plus'); await p.waitForSelector('.feuille'); await petites(p, 'feuille tags');
+  await p.tap('[data-action="tags"]'); await p.waitForSelector('.feuille'); await petites(p, 'feuille tags');
   await p.fill('#nouveau-tag', 'allégorie réelle'); await p.tap('.tag-valider'); await p.waitForTimeout(100);
   await clic(p, '[data-retirer-tag="grand format"]'); await p.waitForTimeout(100);
   await shot(p, 'etat-tags');
@@ -151,7 +151,7 @@ if (veut('seance')) {
   const p = await ouvrir(390, 844);
   console.log('en-tête du mur :', await p.evaluate(() => document.querySelector('.mur-actions').innerText.replace(/\n/g, ' ')));
   const t0 = Date.now(); let taps = 0; let reponses = 0; const delais = [];
-  await p.tap('[data-action="seance"]'); taps++;
+  await p.tap('.tuile:has(.etiquette)'); taps++;
   const notes = ['su', 'su', 'revoir', 'facile', 'su', 'difficile', 'su', 'su', 'revoir', 'su'];
   while (await p.$('.carte')) {
     await p.waitForTimeout(1200);
@@ -228,7 +228,7 @@ if (veut('gestes')) {
     await p.waitForTimeout(600);
   };
   const etat = () => p.evaluate(() => { const c = document.querySelector('.carte'); return c ? `${c.dataset.mode}/${c.dataset.face} ${document.querySelector('.barre .pastille:not(.pastille-bouton):not(.pastille-annuler)')?.textContent}` : document.querySelector('#app').dataset.vue; });
-  await p.tap('[data-action="seance"]'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
+  await p.tap('.tuile:has(.etiquette)'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
   await glisse(120, 330, 420, 'geste-recto'); console.log('glisser à droite au recto (note Su, reste 9) :', await etat(), '| journal', await journal(p), '| Annuler visible :', await p.evaluate(() => !!document.querySelector('.pastille-annuler')));
   await p.tap('.pastille-annuler'); await p.waitForTimeout(500);
   console.log('après Annuler (reste 10) :', await etat(), '| journal', await journal(p));
@@ -255,7 +255,7 @@ if (veut('gestes')) {
 if (veut('bureau')) {
   const p = await ouvrir(1280, 800);
   await shot(p, '1280-mur');
-  await p.click('[data-action="seance"]'); await p.waitForSelector('.zone'); await p.waitForTimeout(450); await shot(p, '1280-recto');
+  await p.click('.tuile:has(.etiquette)'); await p.waitForSelector('.zone'); await p.waitForTimeout(450); await shot(p, '1280-recto');
   await p.keyboard.press('Space'); await p.waitForTimeout(1000); await shot(p, '1280-verso');
   console.log('clavier, Espace retourne :', await p.evaluate(() => document.querySelector('.carte').dataset.face), '| focus :', await p.evaluate(() => document.activeElement.className), '| fiche qui défile :', await defile(p));
   await p.keyboard.press('3'); await p.waitForTimeout(100);
@@ -281,7 +281,7 @@ if (veut('texte')) {
   // Texte à 200 % : taille de police racine doublée, comme le réglage du navigateur.
   const p = await ouvrir(390, 844, {}, () => { document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }); });
   await shot(p, '200-mur');
-  await p.tap('[data-action="seance"]'); await p.waitForSelector('.zone'); await p.waitForTimeout(400); await shot(p, '200-recto');
+  await p.tap('.tuile:has(.etiquette)'); await p.waitForSelector('.zone'); await p.waitForTimeout(400); await shot(p, '200-recto');
   await p.tap('.zone'); await p.waitForTimeout(1000); await p.evaluate(() => document.querySelector('.toast')?.remove()); await shot(p, '200-verso');
   console.log('200 % : notes visibles sans défiler :', await p.evaluate(() => [...document.querySelectorAll('.note')].every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0 && b.scrollWidth <= b.clientWidth + 1; })), '| la fiche défile (attendu à cette taille) :', await defile(p), 'px | débordement horizontal :', await p.evaluate(() => document.documentElement.scrollWidth > innerWidth));
   await clic(p, '[data-action="fermer"]');
@@ -292,7 +292,7 @@ if (veut('texte')) {
   await p.context().close();
   // Paysage et mouvement réduit.
   const q = await ouvrir(844, 390, { reducedMotion: 'reduce', isMobile: true, hasTouch: true });
-  await q.tap('[data-action="seance"]'); await q.waitForSelector('.zone'); await shot(q, 'paysage-recto');
+  await q.tap('.tuile:has(.etiquette)'); await q.waitForSelector('.zone'); await shot(q, 'paysage-recto');
   await q.tap('.zone'); await q.waitForTimeout(200); await q.evaluate(() => document.querySelector('.toast')?.remove()); await shot(q, 'paysage-verso');
   console.log('mouvement réduit, animations actives :', await q.evaluate(() => document.getAnimations().length), '| paysage, fiche qui défile :', await defile(q));
   await q.tap('[data-note="su"]'); await q.waitForTimeout(100);
@@ -305,14 +305,14 @@ if (veut('texte')) {
 if (veut('theme')) {
   const p = await ouvrir(390, 844);
   console.log('un seul thème :', await p.evaluate(() => `bascule présente : ${!!document.querySelector('[data-action="theme"]')}, fond ${getComputedStyle(document.body).backgroundColor}, barre du navigateur ${document.querySelector('meta[name="theme-color"]').content}`));
-  await p.tap('[data-action="seance"]'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
+  await p.tap('.tuile:has(.etiquette)'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
   await p.tap('.zone'); await p.waitForTimeout(1000); await p.evaluate(() => document.querySelector('.toast')?.remove());
   // Contraste réel des textes de la fiche et des notes, lu dans la page.
   console.log('contrastes mesurés (pastel) :', await p.evaluate(() => {
     const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const fond = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c && !/rgba\(.*, 0\)|transparent/.test(c)) return c; } return 'rgb(255,255,255)'; };
     const ratio = (sel) => { const el = document.querySelector(sel); const a = lum(getComputedStyle(el).color); const b = lum(fond(el)); return `${sel} ${((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(1)}`; };
-    return ['.face-verso .artiste', '.fiche-gros dt', '.fiche-gros dd', '.fiche-gros dd.mesure', '.fiche-rang dt', '.cote', '.note-revoir small', '.note-difficile small', '.note-su small', '.note-facile small', '.tag-plus', '.pastille'].map(ratio).join(' | ');
+    return ['.face-verso .artiste', '.fiche-gros dt', '.fiche-gros dd', '.fiche-gros dd.mesure', '.fiche-rang dt', '.cote', '.note-revoir small', '.note-difficile small', '.note-su small', '.note-facile small', '[data-action="tags"]', '.pastille'].map(ratio).join(' | ');
   }));
   await p.context().close();
 }
@@ -425,7 +425,7 @@ if (veut('horsligne')) {
   await p.context().setOffline(true);
   await p.reload(); await p.waitForSelector('.tuile'); await p.evaluate(() => document.fonts.ready);
   console.log('hors connexion, après rechargement :', await p.evaluate(() => `${document.querySelectorAll('.tuile').length} tuiles, images chargées : ${[...document.querySelectorAll('.tuile img')].slice(0, 6).every((i) => i.complete && i.naturalWidth > 0)}, police des titres chargée : ${document.fonts.check('800 20px Panchang')}`));
-  await p.tap('[data-action="seance"]'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
+  await p.tap('.tuile:has(.etiquette)'); await p.waitForSelector('.zone'); await p.waitForTimeout(400);
   await p.tap('.zone'); await p.waitForTimeout(900); await p.tap('[data-note="su"]'); await p.waitForTimeout(600);
   console.log('hors connexion, une note :', await journal(p), 'note(s) au journal');
   await clic(p, '[data-action="fermer"]');

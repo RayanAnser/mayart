@@ -1,14 +1,18 @@
 // Serveur de Mayart pour un hébergeur Node (Railway…) : sert le dossier public/ tel quel,
-// et reconnaît une œuvre en photo (POST /api/reconnaitre) si la variable ANTHROPIC_API_KEY est posée.
+// reconnaît une œuvre en photo (POST /api/reconnaitre) si la variable ANTHROPIC_API_KEY est posée,
+// et garde les carnets pour la synchronisation entre appareils (/api/carnet) dans le dossier MAYART_DONNEES.
+// Ce dossier doit être un volume durable : sans lui, les carnets sont perdus à chaque redéploiement.
 // Lancer : npm start (port lu dans la variable PORT, 3000 par défaut).
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reconnaitre, TAILLE_MAX } from './serveur/reconnaitre.mjs';
+import { creerRangement, TAILLE_CARNET, TAILLE_IMAGE } from './serveur/carnets.mjs';
 
 const RACINE = fileURLToPath(new URL('./public/', import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
+const rangement = creerRangement(process.env.MAYART_DONNEES || fileURLToPath(new URL('./donnees/', import.meta.url)));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -21,23 +25,25 @@ const DURABLES = new Set(['.png', '.webp', '.woff2', '.svg', '.ico']);
 // L'adresse est publique : on limite le nombre de photos envoyées par heure et par appareil, pour protéger la clé.
 const PAR_HEURE = 30;
 const envois = new Map();
-function tropDEnvois(ip) {
+function tropDEnvois(ip, plafond = PAR_HEURE, registre = envois) {
   const maintenant = Date.now();
-  const liste = (envois.get(ip) || []).filter((t) => maintenant - t < 3600000);
-  liste.push(maintenant); envois.set(ip, liste);
-  return liste.length > PAR_HEURE;
+  const liste = (registre.get(ip) || []).filter((t) => maintenant - t < 3600000);
+  liste.push(maintenant); registre.set(ip, liste);
+  return liste.length > plafond;
 }
+const SYNCHROS_PAR_HEURE = 2000; // une synchronisation fait plusieurs appels, et chaque image en est un
+const synchros = new Map();
+const ipDe = (requete) => String(requete.headers['x-forwarded-for'] || requete.socket.remoteAddress).split(',')[0].trim();
 // L'app publiée sur GitHub Pages n'a pas de serveur : elle appelle celui-ci, d'où l'autorisation de cette origine.
 const ORIGINES = new Set(['https://rayananser.github.io', ...(process.env.MAYART_ORIGINES || '').split(',').filter(Boolean)]);
 const entetesCors = (requete) => (ORIGINES.has(requete.headers.origin)
-  ? { 'Access-Control-Allow-Origin': requete.headers.origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' }
+  ? { 'Access-Control-Allow-Origin': requete.headers.origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT', 'Access-Control-Allow-Headers': 'Content-Type, X-Mayart-Carnet', 'Access-Control-Max-Age': '86400', Vary: 'Origin' }
   : {});
 const json = (reponse, statut, objet, cors) => reponse.writeHead(statut, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors }).end(JSON.stringify(objet));
 
 async function routeReconnaitre(requete, reponse, cors) {
   if (!process.env.ANTHROPIC_API_KEY) return json(reponse, 503, { erreur: 'cle' }, cors);
-  const ip = String(requete.headers['x-forwarded-for'] || requete.socket.remoteAddress).split(',')[0].trim();
-  if (tropDEnvois(ip)) return json(reponse, 429, { erreur: 'limite' }, cors);
+  if (tropDEnvois(ipDe(requete))) return json(reponse, 429, { erreur: 'limite' }, cors);
   let corps = '';
   for await (const morceau of requete) {
     corps += morceau;
@@ -52,8 +58,46 @@ async function routeReconnaitre(requete, reponse, cors) {
   }
 }
 
+async function lireCorps(requete, maximum) {
+  let corps = '';
+  for await (const morceau of requete) {
+    corps += morceau;
+    if (corps.length > maximum) throw Object.assign(new Error('taille'), { statut: 413, code: 'taille' });
+  }
+  return JSON.parse(corps);
+}
+// Carnets : GET /api/carnet, PUT /api/carnet ({ base, donnees }), GET et PUT /api/carnet/image?id=…
+// La phrase secrète voyage dans l'en-tête X-Mayart-Carnet (encodée comme une adresse).
+async function routeCarnet(requete, reponse, cors, url) {
+  if (tropDEnvois(ipDe(requete), SYNCHROS_PAR_HEURE, synchros)) return json(reponse, 429, { erreur: 'limite' }, cors);
+  try {
+    const phrase = decodeURIComponent(String(requete.headers['x-mayart-carnet'] || ''));
+    const image = url.pathname === '/api/carnet/image';
+    const id = url.searchParams.get('id');
+    if (requete.method === 'GET') {
+      const trouve = image ? await rangement.lireImage(phrase, id) : await rangement.lire(phrase);
+      if (!trouve && !image) return json(reponse, 200, { revision: null }, cors); // carnet pas encore créé
+      return trouve ? json(reponse, 200, trouve, cors) : json(reponse, 404, { erreur: 'absent' }, cors);
+    }
+    if (image) return json(reponse, 200, await rangement.ecrireImage(phrase, id, await lireCorps(requete, TAILLE_IMAGE)), cors);
+    const { base, donnees } = await lireCorps(requete, TAILLE_CARNET);
+    const r = await rangement.ecrireCarnet(phrase, base, donnees);
+    return json(reponse, r.conflit ? 409 : 200, r, cors);
+  } catch (e) {
+    if (!e.statut) console.error('carnet :', e.message);
+    return json(reponse, e.statut || (e instanceof SyntaxError || e instanceof URIError ? 400 : 500), { erreur: e.code || 'service' }, cors);
+  }
+}
+
 createServer(async (requete, reponse) => {
   try {
+    const url = new URL(requete.url, 'http://x');
+    if (url.pathname === '/api/carnet' || url.pathname === '/api/carnet/image') {
+      const cors = entetesCors(requete);
+      if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }
+      if (requete.method !== 'GET' && requete.method !== 'PUT') { reponse.writeHead(405, { Allow: 'GET, PUT', ...cors }).end(); return; }
+      await routeCarnet(requete, reponse, cors, url); return;
+    }
     if (requete.url === '/api/reconnaitre') {
       const cors = entetesCors(requete);
       if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }

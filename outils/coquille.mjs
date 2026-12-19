@@ -31,7 +31,8 @@ self.addEventListener('activate', (ev) => {
 // Images et polices : la copie gardée d'abord, elles ne changent pas.
 self.addEventListener('fetch', (ev) => {
   const url = new URL(ev.request.url);
-  if (ev.request.method !== 'GET' || url.origin !== location.origin) return;
+  // Les appels au serveur (reconnaissance, synchronisation) ne passent jamais par la copie gardée.
+  if (ev.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
   const gardee = () => caches.match(ev.request, { ignoreSearch: true }).then((r) => r || caches.match('./'));
   if (/\\.(webp|png|woff2)$/.test(url.pathname)) {
     ev.respondWith(caches.match(ev.request).then((r) => r || fetch(ev.request)));

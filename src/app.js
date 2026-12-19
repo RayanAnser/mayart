@@ -1,4 +1,4 @@
-import { CARTES, QUESTIONS } from './cards.js';
+import { CARTES, QUESTIONS, NOMS_COURTS, categorieProposee } from './cards.js';
 import { CATALOGUE } from './catalogue.js';
 import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
@@ -6,8 +6,9 @@ import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelle
 import { chercherSurLeWeb, telecharger } from './web.js';
 import { choisirFiche, recherchesPour } from './photo.js';
 import { lireImages, garderImage, oublierImage } from './images.js';
-import { charger, enregistrer, rangerLesImagesAPart } from './store.js';
-import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag } from './tags.js';
+import { charger, enregistrer as ecrire, rangerLesImagesAPart } from './store.js';
+import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag, tagsSuggeres, supportDe, siecle } from './tags.js';
+import { synchroniser, relier, delier, lireReglage, PHRASE_MIN } from './synchro.js';
 
 const SECONDES_PAR_CARTE = 22;
 const DUREE_ANNULER = 6000;
@@ -20,8 +21,12 @@ const racine = document.getElementById('app');
 const annonce = document.getElementById('annonce');
 
 let donnees = charger();
+// Chaque enregistrement sur l'appareil est suivi, un peu plus tard, d'une mise en commun avec les autres appareils.
+function enregistrer(d) { const fait = ecrire(d); prevoirSynchro(); return fait; }
 let plan = creerPlanificateur(donnees.reglages);
-let filtre = 'tout';
+let filtre = 'tout'; // catégorie choisie en haut du mur
+let rechercheMur = ''; // barre de recherche du mur
+const filtres = { siecles: new Set(), supports: new Set() }; // feuille « Filtrer »
 let vue = { nom: 'mur' };
 let derniereNote = null; // pour « Annuler »
 let minuterieToast = null;
@@ -30,25 +35,23 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
-// « Mélanger » sur le mur : un ordre gardé en mémoire seulement, l'actualisation revient à l'ordre de base.
-let ordreMelange = null;
-function ordreDuMur() {
-  if (!ordreMelange) return ordreDeBase();
-  const rang = new Map(ordreMelange.map((id, i) => [id, i]));
-  return ordreDeBase().sort((a, b) => (rang.get(a.id) ?? -1) - (rang.get(b.id) ?? -1));
-}
-// Ordre de base du mur : par date d'ajout, la plus récente d'abord ; les œuvres de départ ensuite, dans leur ordre.
-// Seuls « Mélanger » (le temps de la visite) et le mode Aléatoire changent cet ordre.
+// Ordre du mur : par date d'ajout, la plus récente d'abord ; les œuvres de départ ensuite, dans leur ordre.
 function ordreDeBase() {
-  return [...donnees.ajoutees].reverse().concat(CARTES.filter((c) => !donnees.supprimees.includes(c.id)));
+  return [...donnees.ajoutees].reverse().concat(cartesDeDepart());
 }
+// Une œuvre de départ corrigée par la personne : la fiche d'origine, recouverte par ses corrections.
+function cartesDeDepart() {
+  return CARTES.filter((c) => !donnees.supprimees.includes(c.id)).map((c) => (donnees.modifiees[c.id] ? { ...c, ...donnees.modifiees[c.id] } : c));
+}
+// Date de dernière modification d'un élément du carnet, pour la synchronisation entre appareils.
+function marquer(cle) { donnees.maj[cle] = Date.now(); }
 // Mode Programme : la question du programme, puis la date de l'œuvre.
 function ordreDuProgramme() {
   const rangs = Object.keys(QUESTIONS);
   const rang = (c) => { const r = rangs.indexOf(c.question); return r < 0 ? rangs.length : r; };
   return [...toutesLesCartes()].sort((x, y) => rang(x) - rang(y) || annee(x) - annee(y) || x.titre.localeCompare(y.titre, 'fr'));
 }
-function toutesLesCartes() { return [...CARTES.filter((c) => !donnees.supprimees.includes(c.id)), ...donnees.ajoutees]; }
+function toutesLesCartes() { return [...cartesDeDepart(), ...donnees.ajoutees]; }
 function carte(id) { return toutesLesCartes().find((c) => c.id === id); }
 function imageDe(c) {
   const perso = donnees.images[c.id] || imagesDeSession[c.id];
@@ -67,12 +70,18 @@ async function chargerImages() {
   donnees.images = { ...donnees.images, ...gardees };
   baseImages = true;
   rangerLesImagesAPart(true);
-  if (anciennes.length) enregistrer(donnees);
+  // Images gardées avant la synchronisation : elles reçoivent une date, pour partir vers les autres appareils.
+  let datees = false;
+  for (const [id, image] of Object.entries(donnees.images)) if (!donnees.imagesMaj[id]) { donnees.imagesMaj[id] = image.maj || 1; datees = true; }
+  if (anciennes.length || datees) enregistrer(donnees);
 }
 async function garderImageDe(id, image) {
+  image.maj = Date.now();
   donnees.images[id] = image;
+  donnees.imagesMaj[id] = image.maj;
   if (baseImages) {
-    try { await garderImage(id, image); return true; } catch { return false; }
+    // La date de l'image part avec le carnet : c'est elle qui dit aux autres appareils qu'il y a une image à prendre.
+    try { await garderImage(id, image); enregistrer(donnees); return true; } catch { return false; }
   }
   if (enregistrer(donnees)) return true;
   delete donnees.images[id];
@@ -109,10 +118,12 @@ const fr = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 const mouvementReduit = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function dimensions(c) {
-  if (c.diam) return `diam. ${fr(c.diam)} cm`;
-  if (c.h && c.l) return `${fr(c.h)} × ${fr(c.l)} cm`;
-  if (c.h) return `h. ${fr(c.h)} cm`;
-  return 'À renseigner';
+  // Hauteur × largeur × profondeur, dans cet ordre ; une mesure seule est nommée.
+  if (c.diam) return `diam. ${fr(c.diam)}${c.p ? ` × prof. ${fr(c.p)}` : ''} cm`;
+  const mesures = [c.h, c.l, c.p].filter(Boolean);
+  if (c.h && c.l) return `${mesures.map(fr).join(' × ')} cm`;
+  const seules = [c.h && `h. ${fr(c.h)}`, c.l && `l. ${fr(c.l)}`, c.p && `prof. ${fr(c.p)}`].filter(Boolean);
+  return seules.length ? `${seules.join(' × ')} cm` : 'À renseigner';
 }
 function dire(texte) { annonce.textContent = ''; requestAnimationFrame(() => { annonce.textContent = texte.replaceAll("'", '’'); }); }
 function quand(echeance) {
@@ -128,8 +139,13 @@ const PIMENT = '<svg class="piment" viewBox="0 0 24 24" aria-hidden="true"><path
 const VERRE = '<svg class="verre" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12l-1.6 17.2a1 1 0 0 1-1 .8H8.6a1 1 0 0 1-1-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7 9.5h10l-1.1 10.3H8.1z" fill="#B9CC6A"/><ellipse cx="12" cy="13.5" rx="1.6" ry="3.4" fill="#5E7A22" transform="rotate(-20 12 13.5)"/></svg>';
 const ICONES = {
   croix: trait(18, 'M3 3l12 12M15 3L3 15', 1.8),
+  partager: trait(16, 'M8 10V2M5 4.5L8 1.5l3 3M4 7H3v7.5h10V7h-1', 1.5),
   appareil: trait(22, 'M3 7.5A1.5 1.5 0 0 1 4.5 6h2.7l1.6-2.2h4.4L14.8 6h2.7A1.5 1.5 0 0 1 19 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 16.5zM11 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z'),
-  melange: trait(22, 'M2 6h4l8 10h5M2 16h4l2.5-3.1M12.5 8.1L14 6h5M16.5 3.5L19 6l-2.5 2.5M16.5 13.5L19 16l-2.5 2.5', 1.6),
+  filtre: trait(22, 'M3 6h16M6 11h10M9 16h4', 1.9),
+  loupe: trait(18, 'M8 13.5A5.5 5.5 0 1 0 8 2.5a5.5 5.5 0 0 0 0 11zM12 12l4 4', 1.7),
+  crayon: trait(20, 'M4 16l.8-3.4L13.6 3.8a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.4 15.2zM12.4 5l2.6 2.6'),
+  bulle: trait(16, 'M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z', 1.5),
+  appareils: trait(20, 'M2.5 4h10v7h-10zM5.5 14h4M14 7h3.5v9H14z', 1.5),
   corbeille: trait(20, 'M3.5 5.5h13M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5'),
   petiteCroix: trait(12, 'M2 2l8 8M10 2l-8 8', 1.6),
   coche: trait(14, 'M2 7.5l3.5 3.5L12 3.5', 1.8),
@@ -175,29 +191,50 @@ function aller(nouvelle) {
 }
 
 // ---------- Mur d'œuvres ----------
-function vueMur() {
+// Ce que le mur montre : la catégorie choisie, puis la recherche, puis les filtres (date, support).
+function texteCherchable(c) {
+  return normaliser([c.artiste, c.titre, c.titreAlt, c.date, c.technique, c.lieu, donnees.commentaires[c.id], ...tagsDe(c)].filter(Boolean).join(' '));
+}
+function selection() {
+  const mots = normaliser(rechercheMur).split(' ').filter(Boolean);
+  let liste = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  if (mots.length) {
+    // Les mots exacts d'abord ; si aucun, la recherche tolère une faute de frappe sur l'artiste, le titre, la date ou le lieu.
+    const exactes = liste.filter((c) => { const t = texteCherchable(c); return mots.every((m) => t.includes(m)); });
+    liste = exactes.length ? exactes : (() => { const proches = new Set(chercher(rechercheMur, liste).resultats.map((c) => c.id)); return liste.filter((c) => proches.has(c.id)); })();
+  }
+  if (filtres.siecles.size) liste = liste.filter((c) => filtres.siecles.has(siecle(c.date) || 'Sans date'));
+  if (filtres.supports.size) liste = liste.filter((c) => filtres.supports.has(supportDe(c) || 'Autre'));
+  return liste;
+}
+const nombreDeFiltres = () => filtres.siecles.size + filtres.supports.size;
+function corpsDuMur() {
   const file = fileDuJour();
   const n = file.cartes.length;
-  const filtrees = ordreDuMur().filter((c) => filtre === 'tout' || c.question === filtre);
+  const filtrees = selection();
   const cartes = filtrees.filter((c) => imageDe(c));
   const sans = filtrees.filter((c) => !imageDe(c));
-  const puce = (id, texte) => `<button type="button" class="puce" data-filtre="${id}" aria-pressed="${filtre === id}">${texte}</button>`;
   const tuiles = cartes.map((c) => {
     const img = imageDe(c);
     const du = estDuJour(c.id, file);
-    return `<button type="button" class="tuile ${c.forme === 'tondo' ? 'tuile-tondo' : ''}" data-ouvrir="${c.id}" aria-label="${du ? 'À réviser aujourd\'hui. ' : ''}${ech(c.alt || 'Œuvre')}">
+    return `<button type="button" class="tuile ${c.forme === 'tondo' ? 'tuile-tondo' : ''}" data-ouvrir="${c.id}" aria-label="${du ? 'À réviser aujourd\'hui. ' : ''}${ech(c.alt || `${c.artiste}, ${c.titre}`)}">
       <img src="${ech(img.src)}" alt="" loading="lazy" style="aspect-ratio:${img.ratio}">
       ${du ? `<span class="etiquette">${OLIVE()}du jour</span>` : ''}</button>`;
   }).join('');
-  const duJour = n > 0
-    ? `<button type="button" class="du-jour" data-action="seance">${n} du jour<span class="cache"> : commencer la révision, environ ${minutesPour(n)} min</span></button>`
-    : '<span class="a-jour">À jour</span>';
+  const cherche = rechercheMur.trim() || nombreDeFiltres();
   let info = '';
-  if (n === 0) {
+  if (cherche) {
+    info = filtrees.length
+      ? `<p class="info-mur" role="status">${pluriel(filtrees.length, 'œuvre')} sur ${toutesLesCartes().length}. <button type="button" class="lien" data-action="tout-montrer">Tout montrer</button></p>`
+      : `<div class="mur-vide" role="status"><p>Aucune œuvre ne correspond${rechercheMur.trim() ? ` à « ${ech(rechercheMur.trim())} »` : ''}${nombreDeFiltres() ? ' avec ces filtres' : ''}.</p>
+          <button type="button" class="secondaire" data-action="tout-montrer">Tout montrer</button></div>`;
+  } else if (n === 0) {
     const prochaines = revisables().filter((f) => !estNeuve(f.etat)).map((f) => f.etat.due).sort((a, b) => a - b);
     info = `<p class="info-mur">Tout est revu pour aujourd'hui.${prochaines.length ? ` Prochaine œuvre ${quand(prochaines[0])}.` : ''}</p>`;
   } else if (file.reportees) {
     info = `<p class="info-mur">${file.reportees} œuvres en retard sont étalées sur les prochains jours.</p>`;
+  } else if (!filtrees.length) {
+    info = '<p class="info-mur">Aucune œuvre dans cette catégorie pour l\'instant. Une œuvre change de catégorie avec le crayon, en haut de sa carte.</p>';
   }
   // Une œuvre sans image : toucher sa ligne ouvre directement le choix de la photo.
   const sansImage = sans.length ? `<section class="sans-liste">
@@ -210,18 +247,68 @@ function vueMur() {
         <input type="file" accept="image/*" data-image="${c.id}" class="cache"></label>
         <a class="ligne-lien" href="${ech(rechercheDImages(c))}" target="_blank" rel="noopener">Chercher une image sur le web</a></li>`).join('')}</ul>
     </section>` : '';
+  return `${info}${cartes.length ? `<div class="grille">${tuiles}</div>` : ''}${sansImage}`;
+}
+// Pendant la frappe, seul le corps du mur est redessiné : le champ garde le curseur.
+function majMur() {
+  const corps = document.getElementById('mur-corps');
+  if (!corps) return;
+  corps.innerHTML = corpsDuMur();
+  apostrophes(corps);
+  const bouton = racine.querySelector('[data-action="filtrer"]');
+  if (bouton) bouton.outerHTML = boutonFiltre();
+}
+function boutonFiltre() {
+  const n = nombreDeFiltres();
+  return `<button type="button" class="icone icone-filtre" data-action="filtrer" aria-label="Filtrer les œuvres${n ? `, ${pluriel(n, 'filtre')} en place` : ''}">${ICONES.filtre}${n ? `<span class="pastille-nombre" aria-hidden="true">${n}</span>` : ''}</button>`;
+}
+// Sur iPhone, l'app ne s'ouvre en plein écran (sans la barre d'adresse) qu'une fois posée sur l'écran d'accueil
+// depuis Safari. Aucun navigateur n'y propose l'installation de lui-même : on l'explique une fois.
+const surIPhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installee = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function conseilIPhone() {
+  if (!surIPhone() || installee() || donnees.conseilIPhoneVu) return '';
+  const safari = !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
+  return `<aside class="conseil" aria-label="Installer Mayart">
+      <p><b>Pour l'avoir en plein écran, sans barre d'adresse :</b> ${safari ? '' : 'ouvre cette page dans Safari, puis '}touche Partager <span aria-hidden="true">${ICONES.partager}</span>, puis « Sur l'écran d'accueil ». Ouvre ensuite Mayart depuis son icône.</p>
+      <button type="button" class="icone" data-action="fermer-conseil" aria-label="Fermer ce conseil">${ICONES.croix}</button>
+    </aside>`;
+}
+function vueMur() {
+  const puce = (id, texte) => `<button type="button" class="puce" data-filtre="${id}" aria-pressed="${filtre === id}">${ech(texte)}</button>`;
   return `<main class="mur">
     <header class="mur-tete">
       <h1 class="marque">MAYART</h1>
-      <div class="mur-actions">${duJour}
-        <button type="button" class="icone" data-action="melanger" aria-label="Mélanger les œuvres du mur">${ICONES.melange}</button></div>
+      <div class="mur-actions">
+        <label class="mur-recherche"><span class="cache">Chercher dans mes œuvres</span>${ICONES.loupe}
+          <input type="search" data-recherche-mur value="${ech(rechercheMur)}" placeholder="Chercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+        ${boutonFiltre()}</div>
     </header>
-    <div class="puces" role="group" aria-label="Filtrer par question du programme">${puce('tout', 'Tout')}${puce('autoportrait', 'Autoportrait')}${puce('figurations', 'Figurations')}</div>
-    ${info}
-    ${cartes.length ? `<div class="grille">${tuiles}</div>` : ''}
-    ${sansImage}
+    ${conseilIPhone()}
+    <div class="puces" role="group" aria-label="Catégories">${puce('tout', 'Tout')}${Object.entries(NOMS_COURTS).map(([id, nom]) => puce(id, nom)).join('')}</div>
+    <div id="mur-corps">${corpsDuMur()}</div>
   </main>
   <div class="bas">${navigation('mur')}</div>`;
+}
+// Filtrer : pour l'instant par date (siècle) et par support. D'autres critères viendront s'y ranger.
+function feuilleFiltres() {
+  let f = document.querySelector('.feuille');
+  if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
+  const dansLaCategorie = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
+  const compter = (valeurDe) => { const m = new Map(); for (const c of dansLaCategorie) { const v = valeurDe(c); m.set(v, (m.get(v) || 0) + 1); } return m; };
+  const parSiecle = [...compter((c) => siecle(c.date) || 'Sans date')].sort((a, b) => (annee(dansLaCategorie.find((c) => (siecle(c.date) || 'Sans date') === a[0])) - annee(dansLaCategorie.find((c) => (siecle(c.date) || 'Sans date') === b[0]))));
+  const parSupport = [...compter((c) => supportDe(c) || 'Autre')].sort((a, b) => (a[0] === 'Autre') - (b[0] === 'Autre') || b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
+  const groupe = (nom, cle, valeurs) => `<fieldset class="filtre-groupe"><legend>${nom}</legend><div class="tags tags-edition">${valeurs.map(([v, n]) => `<button type="button" class="tag tag-bouton tag-filtre" data-filtrer="${cle}:${ech(v)}" aria-pressed="${filtres[cle].has(v)}">${ech(v === 'Autre' || v === 'Sans date' ? v : v.charAt(0).toUpperCase() + v.slice(1))}<span class="puce-nombre">${n}</span></button>`).join('')}</div></fieldset>`;
+  const n = selection().length;
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille" tabindex="-1">Filtrer</h2>
+      ${groupe('Date', 'siecles', parSiecle)}
+      ${groupe('Support', 'supports', parSupport)}
+      <button type="button" class="principal" data-action="fermer-feuille"><span>Voir ${n > 1 ? `les ${n} œuvres` : n === 1 ? 'l\'œuvre' : 'le mur'}</span></button>
+      ${nombreDeFiltres() ? '<button type="button" class="secondaire secondaire-discret" data-action="effacer-filtres">Effacer les filtres</button>' : ''}
+    </div>`;
+  apostrophes(f);
 }
 
 // ---------- Carte : un seul objet, deux faces ----------
@@ -249,7 +336,7 @@ function demarrerSeanceLibre(ids) {
 }
 function resteDeLaSeance() { return vue.libre ? vue.liste.length : fileDuJour().cartes.length; }
 function listeFeuilleter() {
-  return ordreDuMur().filter((c) => imageDe(c) && (filtre === 'tout' || c.question === filtre)).map((c) => c.id);
+  return selection().filter((c) => imageDe(c)).map((c) => c.id);
 }
 
 // Les tags de l'œuvre, sur sa fiche : ceux ajoutés à la main d'abord, puis ceux déduits de la fiche.
@@ -261,13 +348,21 @@ function listeTagsFiche(c) {
   const ordonnes = [0, 1, 2].flatMap((r) => tags.filter((t) => rang(t) === r));
   return ordonnes.map((t) => `<li class="tag">${ech(t)}</li>`).join('') || '<li class="tag tag-aucun">Aucun tag</li>';
 }
+// Le commentaire de l'œuvre : une ligne sur la fiche, le texte entier dans sa feuille. La fiche ne défile jamais.
+function ligneCommentaire(c) {
+  const texte = donnees.commentaires[c.id];
+  return texte
+    ? `<button type="button" class="fiche-commentaire" data-action="commentaire" aria-label="Lire ou modifier le commentaire : ${ech(texte)}">${ICONES.bulle}<span>${ech(texte)}</span></button>`
+    : '';
+}
 
 // D'où vient la fiche : affiché dans la feuille « Tags », pour garder la carte libre.
 function origineDe(c) {
   const source = c.source
     ? `Source : <a href="${ech(c.source.url)}" target="_blank" rel="noopener">${ech(c.source.nom)}</a>, ${c.source.verifiee ? 'vérifiée auprès du musée' : 'à confronter au musée'}`
     : 'Fiche saisie à la main';
-  return `${source}.${c.imageSousDroits || imageDe(c)?.sousDroits ? ' Image sous droits, pour ton usage personnel.' : ''} ${ech(QUESTIONS[c.question] || '')}.`;
+  const corrigee = c.corrigee ? ' Fiche corrigée à la main depuis.' : '';
+  return `${source}.${corrigee}${c.imageSousDroits || imageDe(c)?.sousDroits ? ' Image sous droits, pour ton usage personnel.' : ''} ${QUESTIONS[c.question] ? `Catégorie : ${ech(QUESTIONS[c.question])}.` : 'Sans catégorie.'}`;
 }
 
 // La fiche : ce qu'il faut savoir par cœur d'abord et en grand (artiste, titre, date, dimensions), le reste en dessous.
@@ -286,8 +381,10 @@ function texteFiche(c, { focus = false } = {}) {
       </dl>
       <div class="fiche-tags">
         <ul class="tags tags-fiche" aria-label="Tags">${listeTagsFiche(c)}</ul>
-        <button type="button" class="tag tag-plus" data-action="tags" aria-label="Voir tous les tags de cette œuvre, en ajouter ou en retirer">${ICONES.tag}<span>Tags</span></button>
+        ${donnees.commentaires[c.id] ? '' : `<button type="button" class="tag tag-plus tag-rond" data-action="commentaire" aria-label="Ajouter un commentaire">${ICONES.bulle}</button>`}
+        <button type="button" class="tag tag-plus" data-action="tags" aria-label="Voir les ${tagsDe(c).length} tags de cette œuvre, en ajouter ou en retirer">${ICONES.tag}<span data-nombre-tags>Tags ${tagsDe(c).length}</span></button>
       </div>
+      <div data-commentaire>${ligneCommentaire(c)}</div>
     </div>`;
 }
 
@@ -305,6 +402,7 @@ function vueCarte() {
         ${annulable ? `<button type="button" class="pastille pastille-annuler" data-action="annuler">${ICONES.annuler}<span>Annuler</span></button>` : ''}
       </div>
       <div class="barre-groupe">${compteur}
+        <button type="button" class="pastille pastille-bouton" data-action="modifier" aria-label="Modifier la fiche de cette œuvre">${ICONES.crayon}</button>
         <button type="button" class="pastille pastille-bouton" data-action="supprimer" aria-label="Supprimer cette œuvre">${ICONES.corbeille}</button>
         <button type="button" class="pastille pastille-bouton" data-action="plein" aria-label="Voir l'œuvre en plein écran">${ICONES.plein}</button>
       </div>
@@ -334,14 +432,14 @@ function vueCarte() {
           <section class="face face-recto" aria-label="Œuvre" ${recto ? '' : 'inert'}>
             <div class="ambiance" aria-hidden="true" style="background-image:url('${ech(img.src)}')"></div>
             <button type="button" class="zone" data-action="retourner" ${recto ? 'data-focus' : ''} aria-label="Retourner la carte pour voir la fiche. ${ech(c.alt || '')}">
-              <span class="oeuvre ${tondo ? 'tondo' : ''}" style="--ratio:${img.ratio}"><img src="${ech(img.src)}" alt=""></span>
+              <span class="oeuvre ${tondo ? 'tondo' : ''}" style="--ratio:${img.ratio}"><img src="${ech(img.src)}" alt="" draggable="false"></span>
             </button>
           </section>
           <section class="face face-verso" aria-label="Fiche" data-retour ${recto ? 'inert' : ''}><div class="fiche-corps">
             <figure class="cotes ${tondo ? 'cotes-tondo' : ''}" style="--ratio:${img.ratio}"><div class="cotes-cadre">
-              <button type="button" class="cotes-image" data-action="retourner" aria-label="Retourner la carte pour revoir l'œuvre"><img src="${ech(img.src)}" alt=""></button>
+              <button type="button" class="cotes-image" data-action="retourner" aria-label="Retourner la carte pour revoir l'œuvre"><img src="${ech(img.src)}" alt="" draggable="false"></button>
               ${tondo || !c.h ? '' : `<span class="cote cote-v" aria-hidden="true"><b>${fr(c.h)} cm</b></span>`}
-              ${c.diam || c.l ? `<span class="cote cote-h" aria-hidden="true"><b>${c.diam ? `diam. ${fr(c.diam)} cm` : `${fr(c.l)} cm`}</b></span>` : ''}
+              ${c.diam || c.l ? `<span class="cote cote-h" aria-hidden="true"><b>${c.diam ? `diam. ${fr(c.diam)} cm` : `${fr(c.l)} cm`}${c.p ? ` · prof. ${fr(c.p)} cm` : ''}</b></span>` : c.p ? `<span class="cote cote-h" aria-hidden="true"><b>prof. ${fr(c.p)} cm</b></span>` : ''}
             </div></figure>
             ${texteFiche(c, { focus: !recto })}
           </div></section>
@@ -501,10 +599,11 @@ function feuilleTags() {
   let f = document.querySelector('.feuille');
   if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
   const tags = tagsDe(c);
-  const autres = tousLesTags().map(([t]) => t).filter((t) => !tags.some((x) => memeTag(x, t))).slice(0, 8);
+  // Proposés : ce que la fiche web dit de l'œuvre, les notions de son titre, puis tes tags posés sur des œuvres voisines.
+  const autres = tagsSuggeres(c, tags, toutesLesCartes().map((carte) => ({ carte, ajoutes: donnees.tags[carte.id]?.ajoutes })));
   f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
     <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
-      <h2 id="titre-feuille" tabindex="-1">Tags de ${ech(c.titre)}</h2>
+      <h2 id="titre-feuille" tabindex="-1">${pluriel(tags.length, 'tag')} pour ${ech(c.titre)}</h2>
       <p class="legende">Les tags viennent de la fiche. Touche un tag pour le retirer, ou ajoute les tiens.</p>
       <ul class="tags tags-edition">${tags.map((t) => `<li><button type="button" class="tag tag-bouton" data-retirer-tag="${ech(t)}" aria-label="Retirer le tag ${ech(t)}">${ech(t)}${ICONES.petiteCroix}</button></li>`).join('') || '<li class="legende">Aucun tag.</li>'}</ul>
       <form class="tag-form" data-form-tag>
@@ -512,12 +611,41 @@ function feuilleTags() {
         <input id="nouveau-tag" maxlength="40" autocomplete="off" placeholder="Nouveau tag, par exemple miroir">
         <button type="submit" class="tag-valider">Ajouter</button>
       </form>
-      ${autres.length ? `<p class="legende">Déjà utilisés ailleurs</p>
+      ${autres.length ? `<p class="legende">Proposés pour cette œuvre</p>
       <ul class="tags tags-edition">${autres.map((t) => `<li><button type="button" class="tag tag-bouton tag-propose" data-ajouter-tag="${ech(t)}" aria-label="Ajouter le tag ${ech(t)}">${ICONES.plus}${ech(t)}</button></li>`).join('')}</ul>` : ''}
       <p class="legende feuille-origine">${origineDe(c)}</p>
       <button type="button" class="secondaire" data-action="fermer-feuille">Terminé</button>
     </div>`;
   apostrophes(f);
+}
+function feuilleCommentaire() {
+  const c = carte(vue.id);
+  const f = document.createElement('div');
+  f.className = 'feuille';
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille">Commentaire sur ${ech(c.titre)}</h2>
+      <form data-form-commentaire>
+        <label class="cache" for="commentaire">Ton commentaire</label>
+        <textarea id="commentaire" class="commentaire" rows="6" maxlength="2000" placeholder="Ce que tu veux retenir : une idée pour la dissertation, un rapprochement, une citation…">${ech(donnees.commentaires[c.id] || '')}</textarea>
+        <button type="submit" class="principal"><span>Enregistrer</span></button>
+        <button type="button" class="secondaire secondaire-discret" data-action="fermer-feuille">Fermer sans enregistrer</button>
+      </form>
+    </div>`;
+  apostrophes(f);
+  document.body.appendChild(f);
+  const champ = document.getElementById('commentaire');
+  champ.focus(); champ.setSelectionRange(champ.value.length, champ.value.length);
+}
+function enregistrerCommentaire(texte) {
+  const c = carte(vue.id);
+  const propre = texte.trim();
+  if (propre) donnees.commentaires[c.id] = propre; else delete donnees.commentaires[c.id];
+  marquer(`commentaires:${c.id}`);
+  enregistrer(donnees);
+  document.querySelector('.feuille')?.remove();
+  if (vue.nom === 'carte') { const face = vue.face; afficher(); if (face === 'verso') racine.querySelector('.fiche-commentaire, [data-action="commentaire"]')?.focus({ preventScroll: true }); }
+  toast(propre ? 'Commentaire enregistré' : 'Commentaire retiré', false);
 }
 // Supprimer une œuvre : toujours après une confirmation, car ses notes de révision partent avec elle.
 function feuilleSuppression() {
@@ -540,9 +668,10 @@ function supprimerCarte() {
   if (!c) return;
   const id = c.id;
   const ajoutee = donnees.ajoutees.findIndex((x) => x.id === id);
-  if (ajoutee >= 0) donnees.ajoutees.splice(ajoutee, 1);
+  if (ajoutee >= 0) { donnees.ajoutees.splice(ajoutee, 1); donnees.effacees[id] = Date.now(); }
   else if (!donnees.supprimees.includes(id)) donnees.supprimees.push(id);
   delete donnees.etats[id]; delete donnees.tags[id]; delete donnees.images[id]; delete imagesDeSession[id];
+  delete donnees.commentaires[id]; delete donnees.modifiees[id]; delete donnees.imagesMaj[id];
   if (baseImages) oublierImage(id).catch(() => {});
   cacheTags.delete(id);
   enregistrer(donnees);
@@ -561,16 +690,18 @@ function supprimerCarte() {
 function changerTags(operation, tag) {
   const c = carte(vue.id);
   donnees.tags[c.id] = operation(donnees.tags[c.id] || {}, tag, c);
+  marquer(`tags:${c.id}`);
   cacheTags.delete(c.id);
   enregistrer(donnees);
   feuilleTags();
   racine.querySelectorAll('.tags-fiche').forEach((liste) => { liste.innerHTML = listeTagsFiche(c); });
+  racine.querySelectorAll('[data-nombre-tags]').forEach((n) => { n.textContent = `Tags ${tagsDe(c).length}`; });
 }
 function fermerFeuille() {
   const f = document.querySelector('.feuille');
   if (!f) return;
   f.remove();
-  racine.querySelector('.tag-plus, [data-action="choisir-tag"]')?.focus();
+  racine.querySelector('[data-action="tags"], [data-action="choisir-tag"], [data-action="filtrer"], [data-action="appareils"]')?.focus();
 }
 
 // Révision par tag : on entre un tag, ou on en choisit un dans la liste.
@@ -661,6 +792,7 @@ function vueRevisions() {
       ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort.`, `${minutesPour(tirage)} min`)}
       ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Quatre choix, ou la réponse à écrire.', `${pluriel(questions, 'question')}`)}
     </ul>
+    <button type="button" class="appareils" data-action="appareils">${ICONES.appareils}<span data-etat-synchro>${texteSynchro()}</span></button>
   </main>
   <div class="bas">${navigation('revisions')}</div>`;
 }
@@ -908,10 +1040,12 @@ const nombre = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.'));
 function carteDepuisBrouillon(b, id) {
   const c = {
     id, question: b.question, artiste: b.artiste || '', titre: b.titre || '', titreAlt: b.titreAlt, date: b.date || 'À renseigner', technique: b.technique || 'À renseigner',
-    h: nombre(b.h), l: nombre(b.l), lieu: b.lieu || 'À renseigner', forme: b.forme, alt: b.alt || '',
+    h: nombre(b.h), l: nombre(b.l), p: nombre(b.p), lieu: b.lieu || 'À renseigner', forme: b.forme, alt: b.alt || '',
     image: b.image && !b.image.startsWith('data:') ? b.image : null, ratio: b.ratio || null,
     source: b.source || null, doutes: b.doutes || {},
   };
+  if (b.suggestions?.length) c.suggestions = b.suggestions;
+  if (b.diam && !c.forme) c.diam = nombre(b.diam);
   if (b.imageLibre === false && estDuWeb(b.image)) c.imageSousDroits = true;
   if (c.forme === 'tondo' && c.h) { c.diam = c.h; c.l = c.l || c.h; }
   return c;
@@ -957,27 +1091,27 @@ function vueValidation() {
   const img = b.image ? `<div class="apercu-recto"><div class="ambiance" style="background-image:url('${ech(b.image)}')"></div><img src="${ech(b.image)}" alt="" class="${b.forme === 'tondo' ? 'rond' : ''}"></div>` : '';
   return `<main class="page">
     <h1 class="marque">MAYART</h1>
-    <h2 class="page-titre" tabindex="-1" data-focus>${b.source ? 'Corriger la fiche' : 'Ta nouvelle œuvre'}</h2>
-    <p class="legende">${b.source ? 'Corrige ce qui doit l\'être : une erreur apprise se paie le jour de l\'écrit.' : 'L\'artiste et le titre suffisent pour commencer. Le reste peut attendre.'}</p>
+    <h2 class="page-titre" tabindex="-1" data-focus>${b.edition ? 'Modifier la fiche' : b.source ? 'Corriger la fiche' : 'Ta nouvelle œuvre'}</h2>
+    <p class="legende">${b.edition || b.source ? 'Corrige ce qui doit l\'être : une erreur apprise se paie le jour de l\'écrit.' : 'L\'artiste et le titre suffisent pour commencer. Le reste peut attendre.'}</p>
     ${img}
     ${b.reconnue ? `<p class="doute-note">${ICONES.doute} ${ech(b.reconnue)}</p>` : ''}
     <form class="formulaire" data-formulaire>
       ${champ('artiste', 'Artiste', 'required autocomplete="off"')}
       ${champ('titre', 'Titre', 'required autocomplete="off"')}
-      <details class="plus-details" ${b.source || vue.detailsOuverts ? 'open' : ''}>
-        <summary>Date, technique, dimensions, lieu</summary>
+      <details class="plus-details" ${b.edition || b.source || vue.detailsOuverts ? 'open' : ''}>
+        <summary>Date, technique, dimensions, lieu, catégorie</summary>
         ${champ('date', 'Date')}
         ${champ('technique', 'Technique')}
-        <div class="deux">${champ('h', 'Hauteur (cm)', 'inputmode="decimal"')}${champ('l', 'Largeur (cm)', 'inputmode="decimal"')}</div>
+        <div class="trois">${champ('h', b.forme === 'tondo' ? 'Diamètre (cm)' : 'Hauteur (cm)', 'inputmode="decimal"')}${b.forme === 'tondo' ? '' : champ('l', 'Largeur (cm)', 'inputmode="decimal"')}${champ('p', 'Profondeur (cm)', 'inputmode="decimal"')}</div>
+        <p class="legende">La profondeur ne concerne que les œuvres en volume : sculpture, installation, objet.</p>
         ${b.doutes?.dimensions ? `<span class="doute-note">${ICONES.doute} ${ech(b.doutes.dimensions)}</span>` : ''}
         ${champ('lieu', 'Lieu de conservation')}
-        <label>Question du programme<select data-champ="question">${Object.entries(QUESTIONS).map(([id, nom]) => `<option value="${id}" ${b.question === id ? 'selected' : ''}>${ech(nom)}</option>`).join('')}</select></label>
-        <label class="case"><input type="checkbox" data-champ="tondo" ${b.forme === 'tondo' ? 'checked' : ''}> Œuvre ronde (tondo)</label>
+        <label>Catégorie<select data-champ="question"><option value="" ${b.question ? '' : 'selected'}>Sans catégorie</option>${Object.entries(QUESTIONS).map(([id, nom]) => `<option value="${id}" ${b.question === id ? 'selected' : ''}>${ech(nom)}</option>`).join('')}</select></label>
         <label>Image${b.image ? ' (remplacer)' : ''}<input type="file" accept="image/*" data-image-brouillon></label>
       </details>
       <p class="legende" id="erreur-formulaire" role="alert"></p>
-      <button type="submit" class="principal"><span>Ajouter au mur</span></button>
-      <button type="button" class="secondaire secondaire-discret" data-action="annuler-ajout">Abandonner</button>
+      <button type="submit" class="principal"><span>${b.edition ? 'Enregistrer la fiche' : 'Ajouter au mur'}</span></button>
+      <button type="button" class="secondaire secondaire-discret" data-action="${b.edition ? 'annuler-modification' : 'annuler-ajout'}">${b.edition ? 'Ne rien changer' : 'Abandonner'}</button>
     </form>
   </main>`;
 }
@@ -1002,8 +1136,7 @@ function lireImage(fichier) {
 function lireBrouillon() {
   const b = vue.brouillon;
   racine.querySelectorAll('[data-champ]').forEach((el) => {
-    if (el.dataset.champ === 'tondo') b.forme = el.checked ? 'tondo' : undefined;
-    else b[el.dataset.champ] = el.value.trim();
+    b[el.dataset.champ] = el.value.trim();
   });
   vue.detailsOuverts = racine.querySelector('.plus-details')?.open;
 }
@@ -1016,7 +1149,7 @@ const estDuWeb = (adresse) => /^https?:/.test(adresse || '');
 const PATIENCE_RECONNAISSANCE = 45000;
 // L'app publiée sur GitHub Pages n'a pas de serveur : elle demande la reconnaissance au serveur Railway.
 const SERVEUR_RAILWAY = 'https://mayart-production.up.railway.app';
-const adresseReconnaissance = () => `${location.hostname.endsWith('github.io') ? SERVEUR_RAILWAY : ''}${location.hostname.endsWith('github.io') && SERVEUR_RAILWAY ? '/' : ''}api/reconnaitre`;
+const adresseReconnaissance = () => adresseServeur('api/reconnaitre');
 const PANNES = {
   cle: 'La reconnaissance n\'est pas encore branchée : il manque la clé sur le serveur.',
   limite: 'Beaucoup de photos en peu de temps : réessaie dans une heure.',
@@ -1033,7 +1166,8 @@ function vueReconnaissance() {
     <button type="button" class="secondaire" data-action="remplir-moi-meme">Remplir la fiche moi-même</button>
   </main>`;
 }
-const brouillonPhoto = (photo, champs = {}) => ({ question: filtre === 'figurations' ? 'figurations' : 'autoportrait', doutes: {}, image: photo.src, ratio: photo.ratio, ...champs });
+// Une œuvre saisie à la main entre dans la catégorie affichée sur le mur ; sinon dans celle que sa fiche suggère.
+const brouillonPhoto = (photo, champs = {}) => ({ question: filtre !== 'tout' ? filtre : categorieProposee(champs), doutes: {}, image: photo.src, ratio: photo.ratio, ...champs });
 async function reconnaitrePhoto(photo) {
   const jeton = Symbol('reconnaissance');
   aller({ nom: 'reconnaissance', photo, jeton });
@@ -1089,6 +1223,7 @@ async function enregistrerBrouillon() {
     return;
   }
   if (b.enCours) return;
+  if (b.edition) return enregistrerModification();
   b.enCours = true;
   if (b.attente && !b.locale) {
     racine.querySelectorAll('.principal').forEach((bouton) => { bouton.setAttribute('aria-busy', 'true'); bouton.querySelector('span').textContent = 'Ajout en cours…'; });
@@ -1096,6 +1231,8 @@ async function enregistrerBrouillon() {
   }
   const id = b.id || `perso-${Date.now()}`;
   const nouvelle = carteDepuisBrouillon(b, id);
+  nouvelle.cree = Date.now(); nouvelle.maj = nouvelle.cree;
+  delete donnees.effacees[id];
   const image = b.image?.startsWith('data:') ? { src: b.image, ratio: b.ratio } : b.locale || null;
   if (image && nouvelle.imageSousDroits) image.sousDroits = true;
   donnees.ajoutees.push(nouvelle);
@@ -1111,6 +1248,121 @@ async function enregistrerBrouillon() {
   else toast('Œuvre ajoutée au mur', false);
 }
 
+// ---------- Modifier une fiche ----------
+const CHAMPS_FICHE = ['artiste', 'titre', 'date', 'technique', 'h', 'l', 'p', 'diam', 'lieu', 'question'];
+function modifierCarte() {
+  const c = carte(vue.id);
+  if (!c) return;
+  const img = imageDe(c);
+  aller({ nom: 'validation', retour: { ...vue }, brouillon: { ...c, doutes: { ...c.doutes }, edition: c.id, image: img?.src || null, ratio: img?.ratio || null, imageInitiale: img?.src || null } });
+}
+async function enregistrerModification() {
+  const b = vue.brouillon; const retour = vue.retour;
+  const avant = carte(b.edition);
+  if (!avant) return aller({ nom: 'mur' });
+  b.enCours = true;
+  const apres = carteDepuisBrouillon({ ...b, image: avant.image, ratio: avant.ratio }, avant.id);
+  if (avant.forme === 'tondo') { apres.forme = 'tondo'; apres.diam = apres.h; apres.l = apres.h; }
+  const change = CHAMPS_FICHE.filter((k) => (apres[k] ?? null) !== (avant[k] ?? null));
+  // Un champ corrigé à la main n'est plus « à vérifier » : son doute tombe. La fiche garde la trace de la correction.
+  const doutes = { ...avant.doutes };
+  for (const k of change) delete doutes[['h', 'l', 'p', 'diam'].includes(k) ? 'dimensions' : k];
+  const corrections = Object.fromEntries(change.map((k) => [k, apres[k] ?? null]));
+  if (change.length) {
+    const ajoutee = donnees.ajoutees.findIndex((x) => x.id === avant.id);
+    const fiche = change.some((k) => k !== 'question');
+    if (ajoutee >= 0) donnees.ajoutees[ajoutee] = { ...donnees.ajoutees[ajoutee], ...corrections, doutes, corrigee: donnees.ajoutees[ajoutee].corrigee || (fiche && Boolean(avant.source)), maj: Date.now() };
+    else {
+      donnees.modifiees[avant.id] = { ...donnees.modifiees[avant.id], ...corrections, doutes, corrigee: donnees.modifiees[avant.id]?.corrigee || fiche };
+      marquer(`modifiees:${avant.id}`);
+    }
+    cacheTags.delete(avant.id);
+  }
+  enregistrer(donnees);
+  let gardee = true;
+  if (b.image && b.image !== b.imageInitiale && b.image.startsWith('data:')) gardee = await garderImageDe(avant.id, { src: b.image, ratio: b.ratio });
+  if (retour?.nom === 'carte' && carte(avant.id) && imageDe(carte(avant.id))) aller({ ...retour, face: 'verso' }); else aller({ nom: 'mur' });
+  toast(!gardee ? 'Fiche enregistrée, mais la nouvelle image n\'a pas pu être gardée : il n\'y a plus de place sur cet appareil.' : change.length || b.image !== b.imageInitiale ? 'Fiche enregistrée' : 'Rien n\'a changé', false);
+}
+
+// ---------- Synchronisation entre appareils ----------
+const adresseServeur = (chemin) => `${location.hostname.endsWith('github.io') ? `${SERVEUR_RAILWAY}/` : ''}${chemin}`;
+let synchro = { etat: lireReglage().phrase ? 'attente' : 'non', enCours: null, minuterie: null }; // etat : non, attente, encours, ok, reseau, phrase, serveur
+const accesSynchro = {
+  adresse: adresseServeur,
+  carnet: () => donnees,
+  remplacer(fusion) {
+    Object.assign(donnees, fusion);
+    cacheTags.clear();
+    for (const id of Object.keys(donnees.images)) if (!carte(id)) { delete donnees.images[id]; if (baseImages) oublierImage(id).catch(() => {}); }
+    plan = creerPlanificateur(donnees.reglages);
+    enregistrerSansSynchro();
+  },
+  imagesLocales: async () => donnees.images,
+  async garderImage(id, image) {
+    donnees.images[id] = image;
+    if (baseImages) await garderImage(id, image).catch(() => {});
+  },
+};
+function enregistrerSansSynchro() { return ecrire(donnees); }
+function lancerSynchro() {
+  if (!lireReglage().phrase) { synchro.etat = 'non'; return Promise.resolve(); }
+  if (synchro.enCours) { synchro.encore = true; return synchro.enCours; }
+  synchro.etat = 'encours'; majEtatSynchro();
+  synchro.enCours = synchroniser(accesSynchro).then(({ change }) => {
+    synchro.etat = 'ok';
+    // Du nouveau venu d'un autre appareil : le mur et les révisions se redessinent ; une carte ouverte n'est pas dérangée.
+    if (change && ['mur', 'revisions'].includes(vue.nom) && !document.querySelector('.feuille') && document.activeElement?.tagName !== 'INPUT') afficher();
+  }).catch((e) => { synchro.etat = e.raison || 'serveur'; }).finally(() => {
+    synchro.enCours = null; majEtatSynchro();
+    if (synchro.encore) { synchro.encore = false; prevoirSynchro(); }
+  });
+  return synchro.enCours;
+}
+// Après chaque enregistrement, une synchronisation part au bout de deux secondes de calme.
+function prevoirSynchro(delai = 2000) {
+  if (!lireReglage().phrase) return;
+  clearTimeout(synchro.minuterie);
+  synchro.minuterie = setTimeout(lancerSynchro, delai);
+}
+function texteSynchro() {
+  const { dernier } = lireReglage();
+  const quandDernier = dernier ? (Date.now() - dernier < 90000 ? 'à l\'instant' : `il y a ${libelleIntervalle(Date.now() - dernier)}`) : '';
+  return {
+    non: 'Appareils non reliés', attente: 'Appareils reliés', encours: 'Synchronisation…', ok: `Synchronisé ${quandDernier}`.trim(),
+    reseau: `Hors connexion${quandDernier ? `, synchronisé ${quandDernier}` : ''}`, phrase: 'Phrase secrète refusée', serveur: 'Synchronisation en panne',
+  }[synchro.etat];
+}
+function majEtatSynchro() {
+  document.querySelectorAll('[data-etat-synchro]').forEach((el) => { el.textContent = texteSynchro().replaceAll("'", '’'); });
+}
+function feuilleAppareils() {
+  let f = document.querySelector('.feuille');
+  if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
+  const relie = Boolean(lireReglage().phrase);
+  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
+      <h2 id="titre-feuille" tabindex="-1">${relie ? 'Tes appareils sont reliés' : 'Relier tes appareils'}</h2>
+      ${relie ? `<p class="legende">Tes œuvres, tes notes, tes tags, tes commentaires et tes images se retrouvent sur chaque appareil où tu as saisi la même phrase secrète. Tout continue de marcher hors connexion : la mise en commun se fait au retour du réseau.</p>
+      <p class="etat-synchro" role="status" data-etat-synchro>${texteSynchro()}</p>
+      <button type="button" class="principal" data-action="synchroniser"><span>Synchroniser maintenant</span></button>
+      <button type="button" class="secondaire" data-action="delier">Ne plus relier cet appareil</button>
+      <p class="legende">Délier garde tout ce qui est sur cet appareil, et n'efface rien ailleurs.</p>`
+    : `<p class="legende">Choisis une phrase secrète et saisis la même sur ton téléphone, ta tablette et ton ordinateur : tes œuvres, tes notes et tes images s'y retrouvent. Toute personne qui connaît la phrase voit ce carnet, alors choisis-la longue et à toi.</p>
+      <form data-form-relier>
+        <label class="champ-phrase" for="phrase">Phrase secrète (${PHRASE_MIN} caractères au moins)
+          <input id="phrase" minlength="${PHRASE_MIN}" maxlength="200" required autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+        <p class="legende" id="erreur-phrase" role="alert"></p>
+        <button type="submit" class="principal"><span>Relier cet appareil</span></button>
+      </form>`}
+      <button type="button" class="secondaire secondaire-discret" data-action="fermer-feuille">Fermer</button>
+    </div>`;
+  apostrophes(f);
+  document.getElementById('titre-feuille').focus();
+}
+window.addEventListener('online', () => prevoirSynchro(500));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') prevoirSynchro(300); else if (lireReglage().phrase && !synchro.enCours) lancerSynchro(); });
+
 // ---------- Événements ----------
 document.addEventListener('click', (ev) => {
   const onglet = ev.target.closest('.nav a');
@@ -1120,7 +1372,7 @@ document.addEventListener('click', (ev) => {
     fermerToast();
     return selonAdresse();
   }
-  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau]');
+  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau],[data-filtrer]');
   if (!el) {
     // Toucher la fiche, hors lien et bouton, retourne la carte comme toucher l'œuvre.
     if (ev.target.closest('[data-retour]') && !ev.target.closest('a, button, input')) retourner();
@@ -1129,6 +1381,12 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.ouvrir) return ouvrir(el.dataset.ouvrir);
   if (el.dataset.note) return noter(el.dataset.note);
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
+  if (el.dataset.filtrer) {
+    const [cle, ...reste] = el.dataset.filtrer.split(':'); const valeur = reste.join(':');
+    if (!filtres[cle].delete(valeur)) filtres[cle].add(valeur);
+    feuilleFiltres(); majMur();
+    return document.querySelector(`.feuille [data-filtrer="${CSS.escape(el.dataset.filtrer)}"]`)?.focus();
+  }
   if (el.dataset.revision) return reviser(el.dataset.revision);
   if (el.dataset.choix) return repondre(Number(el.dataset.choix));
   if (el.dataset.niveau) return demarrerQuiz(el.dataset.niveau);
@@ -1165,7 +1423,16 @@ document.addEventListener('click', (ev) => {
     'choisir-tag': feuilleChoixTag,
     'fermer-feuille': fermerFeuille,
     'remplir-moi-meme': () => aller({ nom: 'validation', brouillon: brouillonPhoto(vue.photo) }),
-    melanger: () => { ordreMelange = melanger(toutesLesCartes().map((c) => c.id)); afficher(); dire('Œuvres mélangées'); },
+    filtrer: () => { feuilleFiltres(); document.getElementById('titre-feuille').focus(); },
+    'effacer-filtres': () => { filtres.siecles.clear(); filtres.supports.clear(); feuilleFiltres(); majMur(); document.getElementById('titre-feuille').focus(); },
+    'tout-montrer': () => { rechercheMur = ''; filtres.siecles.clear(); filtres.supports.clear(); afficher(); racine.querySelector('[data-recherche-mur]')?.focus({ preventScroll: true }); },
+    'fermer-conseil': () => { donnees.conseilIPhoneVu = true; ecrire(donnees); racine.querySelector('.conseil')?.remove(); },
+    commentaire: feuilleCommentaire,
+    modifier: modifierCarte,
+    'annuler-modification': () => aller(vue.retour?.nom === 'carte' && carte(vue.retour.id) ? vue.retour : { nom: 'mur' }),
+    appareils: feuilleAppareils,
+    synchroniser: () => lancerSynchro(),
+    delier: () => { delier(); synchro.etat = 'non'; feuilleAppareils(); majEtatSynchro(); toast('Cet appareil n\'est plus relié. Tout ce qu\'il contient est gardé.', false); },
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
     quiz: feuilleNiveauQuiz,
@@ -1200,11 +1467,11 @@ document.addEventListener('change', async (ev) => {
     try { const i = await lireImage(el.files[0]); Object.assign(vue.brouillon, { image: i.src, ratio: i.ratio, imageLibre: undefined, attente: null, locale: null }); afficher(); } catch { toast('Cette image n\'a pas pu être lue', false); }
     return;
   }
-  if (el.dataset.champ === 'tondo') { lireBrouillon(); afficher(); }
 });
 
 document.addEventListener('input', (ev) => {
   if ('recherche' in ev.target.dataset) { recherche = ev.target.value; chercherSurInternet(); majResultats(); }
+  if ('rechercheMur' in ev.target.dataset) { rechercheMur = ev.target.value; majMur(); }
   if ('tagRecherche' in ev.target.dataset) {
     rechercheTag = ev.target.value;
     const liste = document.getElementById('tags-a-choisir');
@@ -1217,6 +1484,17 @@ document.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if ('formulaire' in ev.target.dataset) return enregistrerBrouillon();
   if ('formQuiz' in ev.target.dataset) return repondreLibre();
+  if ('formCommentaire' in ev.target.dataset) return enregistrerCommentaire(ev.target.querySelector('textarea').value);
+  if ('formRelier' in ev.target.dataset) {
+    const phrase = ev.target.querySelector('input').value.trim();
+    if (phrase.length < PHRASE_MIN) { document.getElementById('erreur-phrase').textContent = `Il faut au moins ${PHRASE_MIN} caractères.`; return undefined; }
+    relier(phrase);
+    feuilleAppareils();
+    return lancerSynchro().then(() => {
+      if (synchro.etat === 'ok') toast('Appareil relié : tout est mis en commun', false);
+      else if (synchro.etat === 'reseau') toast('Appareil relié. La mise en commun se fera dès que le serveur répondra.', false);
+    });
+  }
   if ('formTag' in ev.target.dataset) {
     const champ = ev.target.querySelector('input');
     if (nettoyerTag(champ.value)) changerTags(ajouterTag, champ.value);
@@ -1309,6 +1587,17 @@ function finDeGeste(ev) {
 }
 document.addEventListener('pointerup', finDeGeste);
 document.addEventListener('pointercancel', finDeGeste);
+// Safari (iPhone, iPad) : dès qu'un glissement lui paraît être un défilement de page, il le prend pour lui et
+// interrompt le geste (pointercancel), même quand il n'y a rien à faire défiler. Tant qu'un geste est en cours
+// sur la carte et qu'il part à l'horizontale, on le lui retire avant qu'il ne décide.
+document.addEventListener('touchmove', (ev) => {
+  if (!geste || ev.touches.length !== 1 || !ev.cancelable) return;
+  const t = ev.touches[0];
+  const dx = Math.abs(t.clientX - geste.x); const dy = Math.abs(t.clientY - geste.y);
+  if (geste.actif || (dx > 4 && dx > dy)) ev.preventDefault();
+}, { passive: false });
+// Safari sur ordinateur fait glisser l'image elle-même (comme pour la copier ailleurs) au lieu de la carte.
+document.addEventListener('dragstart', (ev) => { if (ev.target.closest?.('[data-glisser], .fantome')) ev.preventDefault(); });
 
 // Appui long sur le nom Mayart : une olive traverse l'écran en roulant. Sans animation si l'appareil le demande.
 let appuiLogo = null;
@@ -1381,7 +1670,10 @@ window.addEventListener('popstate', (ev) => {
   return undefined;
 });
 window.addEventListener('hashchange', () => { if (!/^#(mur|revisions|ajouter)?$/.test(location.hash)) return; selonAdresse(); poserGarde(); });
-Promise.race([chargerImages().catch(() => {}), pause(300)]).then(() => { selonAdresse(); poserGarde(); });
+const imagesLues = chargerImages().catch(() => {});
+Promise.race([imagesLues, pause(300)]).then(() => { selonAdresse(); poserGarde(); });
+// Au démarrage, une première mise en commun dès que les images de l'appareil sont lues.
+imagesLues.then(() => prevoirSynchro(200));
 
 // Hors connexion : un service worker garde l'app et ses images sur l'appareil. Seulement sur un vrai site
 // (pas dans un fichier ouvert à la main, ni dans une page d'essai qui l'interdit).

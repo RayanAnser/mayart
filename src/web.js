@@ -5,10 +5,16 @@
 // Images : une œuvre du domaine public vient de Commons (libre). Une œuvre encore sous droits n'a souvent
 // qu'une vignette sur Wikipédia ; elle est proposée pour un usage personnel de révision et marquée comme telle.
 
+import { categorieProposee } from './cards.js';
+
 const ENTITE = 'http://www.wikidata.org/entity/';
 // Peinture, photographie, dessin, estampe, sculpture, œuvre d'art (classe générale).
 const TYPES_D_OEUVRE = ['Q3305213', 'Q125191', 'Q93184', 'Q11060274', 'Q860861', 'Q838948'];
-export const FILTRE_OEUVRES = `haswbstatement:${TYPES_D_OEUVRE.map((q) => `P31=${q}`).join('|')}`;
+// Tout type d'œuvre : en plus de ces classes, tout ce qui a un créateur (P170) ou un architecte (P84) déclaré,
+// ce qui couvre installations, performances, vidéos, objets, édifices, sans tenir la liste de chaque classe.
+export const FILTRE_OEUVRES = `haswbstatement:${TYPES_D_OEUVRE.map((q) => `P31=${q}`).join('|')}|P170|P84`;
+const AUTOPORTRAIT = 'Q192110'; // genre « autoportrait »
+const SUJETS_MAX = 3;
 const EN_CM = { Q174728: 1, Q11573: 100, Q174789: 0.1, Q218593: 2.54 }; // cm, m, mm, pouce
 const TECHNIQUES = [
   [/huile/, 'Huile'], [/acrylique/, 'Acrylique'], [/tempera/, 'Tempera'], [/pastel/, 'Pastel'], [/aquarelle/, 'Aquarelle'],
@@ -25,7 +31,9 @@ function declarations(entite, propriete) {
 const distincts = (liste) => [...new Set(liste)];
 
 export function identifiantsLies(entite) {
-  return distincts(['P170', 'P195', 'P186'].flatMap((p) => declarations(entite, p).map((v) => v.id)).filter(Boolean));
+  const ids = (p, maximum = Infinity) => declarations(entite, p).map((v) => v.id).filter(Boolean).slice(0, maximum);
+  // Créateur ou architecte, collection, matériaux ; puis ce qui nourrit les tags proposés : type, genre, mouvement, sujets.
+  return distincts([...ids('P170'), ...ids('P84'), ...ids('P195'), ...ids('P186'), ...ids('P31', 2), ...ids('P136', 2), ...ids('P135', 2), ...ids('P180', SUJETS_MAX)]);
 }
 
 function dateLisible(entite, doutes) {
@@ -58,6 +66,7 @@ export function techniqueLisible(materiaux, doutes) {
   }
   if (techniques.length === 1 && supports.length === 1) return `${techniques[0]} sur ${supports[0]}`;
   if (techniques.length === 1 && !supports.length) return techniques[0];
+  if (!techniques.length && supports.length === 1) return majuscule(supports[0]); // un seul matériau : bronze, marbre…
   doutes.technique = `Wikidata liste « ${materiaux.join(', ')} » sans dire comment ils s'assemblent.`;
   return majuscule([...distincts(techniques), ...supports].join(', ').toLowerCase());
 }
@@ -68,17 +77,26 @@ export function ficheDepuisEntite(entite, libelles = {}) {
   const doutes = {};
   const titre = entite.labels?.fr?.value || entite.labels?.en?.value || '';
   if (!entite.labels?.fr && entite.labels?.en) doutes.titre = 'Titre repris de l\'anglais : Wikidata n\'a pas de titre français.';
-  const artistes = declarations(entite, 'P170').map((v) => nom(v.id)).filter(Boolean);
+  const noms = (p, maximum = Infinity) => declarations(entite, p).slice(0, maximum).map((v) => nom(v.id)).filter(Boolean);
+  const artistes = distincts([...noms('P170'), ...noms('P84')]);
   const date = dateLisible(entite, doutes);
   const hauteurs = mesure(entite, 'P2048'); const largeurs = mesure(entite, 'P2049');
+  // Profondeur : Wikidata la range sous « profondeur horizontale » (P5524) ou « épaisseur » (P2610).
+  const profondeurs = distincts([...mesure(entite, 'P5524'), ...mesure(entite, 'P2610')]);
+  const diametres = mesure(entite, 'P2386');
   if (hauteurs.length > 1 || largeurs.length > 1) doutes.dimensions = `Wikidata donne plusieurs mesures : hauteur ${hauteurs.join(' ou ')} cm, largeur ${largeurs.join(' ou ')} cm.`;
+  else if (profondeurs.length > 1) doutes.dimensions = `Wikidata donne plusieurs profondeurs : ${profondeurs.join(' ou ')} cm.`;
   const technique = techniqueLisible(declarations(entite, 'P186').map((v) => nom(v.id)).filter(Boolean), doutes);
   const lieux = declarations(entite, 'P195').map((v) => nom(v.id)).filter(Boolean);
-  const an = Number(/\d{4}/.exec(date)?.[0]);
+  // Tags proposés (jamais posés d'office) : type d'œuvre, genre, mouvement, sujets représentés.
+  const suggestions = distincts([...noms('P31', 2), ...noms('P136', 2), ...noms('P135', 2), ...noms('P180', SUJETS_MAX)]
+    .map((t) => t.toLowerCase()).filter((t) => t !== 'œuvre d\'art' && t.length <= 40));
+  const autoportrait = declarations(entite, 'P136').some((v) => v.id === AUTOPORTRAIT);
   return {
-    id: `wd-${entite.id}`, question: an >= 1960 ? 'figurations' : 'autoportrait',
+    id: `wd-${entite.id}`, question: categorieProposee({ titre, date, autoportrait }),
     artiste: artistes.join(', '), titre, date, technique,
-    h: hauteurs[0] ?? null, l: largeurs[0] ?? null, lieu: lieux[0] ? majuscule(lieux[0]) : 'À renseigner',
+    h: hauteurs[0] ?? null, l: largeurs[0] ?? null, p: profondeurs[0] ?? null, diam: !hauteurs.length && !largeurs.length ? diametres[0] ?? null : null,
+    lieu: lieux[0] ? majuscule(lieux[0]) : 'À renseigner', suggestions,
     image: null, ratio: null, alt: '',
     source: { nom: 'Wikidata', url: `https://www.wikidata.org/wiki/${entite.id}`, verifiee: false },
     doutes,
@@ -165,12 +183,15 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
   if (!ids.length) return { resultats: [], suggestion };
 
   const { entities: entites = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims|sitelinks', languages: 'fr|en', sitefilter: 'frwiki|enwiki' }, ctx);
-  const lies = distincts(Object.values(entites).flatMap(identifiantsLies)).slice(0, 50);
+  // Wikidata rend 50 libellés par appel : trois appels au plus, en parallèle.
+  const lies = distincts(Object.values(entites).flatMap(identifiantsLies)).slice(0, 150);
   const libelles = {};
-  if (lies.length) {
-    const r = await api(WIKIDATA, { action: 'wbgetentities', ids: lies.join('|'), props: 'labels', languages: 'fr|en' }, ctx);
-    for (const e of Object.values(r.entities || {})) libelles[e.id] = e.labels?.fr?.value || e.labels?.en?.value;
-  }
+  const lots = []; for (let i = 0; i < lies.length; i += 50) lots.push(lies.slice(i, i + 50));
+  const reponses = await Promise.all(lots.map((lot, i) => {
+    const appelLot = api(WIKIDATA, { action: 'wbgetentities', ids: lot.join('|'), props: 'labels', languages: 'fr|en' }, ctx);
+    return i === 0 ? appelLot : appelLot.catch(() => ({})); // le premier lot porte les artistes : sans lui, pas de fiche
+  }));
+  for (const r of reponses) for (const e of Object.values(r.entities || {})) libelles[e.id] = e.labels?.fr?.value || e.labels?.en?.value;
   const fiches = ids.map((id) => entites[id]).filter((e) => e && !('missing' in e)).map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
   const q = (f) => f.source.url.split('/').pop();
   // Les œuvres qui ont leur page Wikipédia (les plus étudiées) passent devant les homonymes et les copies.

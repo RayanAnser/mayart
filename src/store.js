@@ -1,37 +1,47 @@
 // Données de l'utilisateur : états de révision, œuvres ajoutées, images personnelles, tags changés à la main, réglages.
 // Prototype : localStorage. L'app installée utilisera IndexedDB derrière la même interface.
-import { CARTES } from './cards.js';
-import { creerPlanificateur, REGLAGES_DEFAUT } from './scheduler.js';
+import { categorieProposee } from './cards.js';
+import { REGLAGES_DEFAUT } from './scheduler.js';
 
 const CLE = 'mayart-proto-v1';
 const VERSION = 1;
-const JOUR = 86400000;
 
 export function cleDuJour(date) {
   const d = new Date(date);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// Un historique de démonstration, pour que le mur montre des œuvres « du jour » et d'autres déjà planifiées.
-function donneesDeDemo(maintenant) {
-  const p = creerPlanificateur();
-  const passe = { leyster: ['facile', 2], chardin: ['facile', 5], poussin: ['su', 1], menines: ['su', 2], vangogh: ['su', 4], atelier: ['facile', 7] };
-  const etats = {};
-  for (const c of CARTES) {
-    if (passe[c.id]) {
-      const [note, ilYa] = passe[c.id];
-      const quand = new Date(maintenant.getTime() - ilYa * JOUR);
-      etats[c.id] = p.noter(p.etatNeuf(quand), note, quand).etat;
-    } else {
-      etats[c.id] = p.etatNeuf(maintenant);
-    }
-  }
+// Un carnet neuf : aucune révision inventée, chaque œuvre de départ attend sa première note.
+function carnetNeuf(maintenant) {
   return {
-    version: VERSION, etats, ajoutees: [], supprimees: [], images: {}, tags: {}, journal: [],
+    version: VERSION, etats: {}, ajoutees: [], supprimees: [], images: {}, tags: {}, journal: [],
     jour: { date: cleDuJour(maintenant), nouvelles: 0, revisions: 0 },
     reglages: { retention: REGLAGES_DEFAUT.retention, nouvellesParJour: REGLAGES_DEFAUT.nouvellesParJour, examen: '' },
     seancesFaites: 0,
   };
+}
+
+// Met à niveau un carnet enregistré par une version plus ancienne de l'app. Ne retire jamais rien de ce que la personne a fait.
+export function mettreANiveau(d, classer = () => '') {
+  d.tags = d.tags || {};
+  d.supprimees = d.supprimees || [];
+  d.commentaires = d.commentaires || {}; // un commentaire libre par œuvre
+  d.modifiees = d.modifiees || {}; // corrections apportées aux fiches de départ
+  d.effacees = d.effacees || {}; // œuvres ajoutées puis supprimées, avec la date, pour la synchronisation
+  d.maj = d.maj || {}; // date de dernière modification de chaque élément
+  d.imagesMaj = d.imagesMaj || {};
+  d.journal = d.journal || [];
+  d.ajoutees.forEach((c, i) => { if (!c.cree) c.cree = i + 1; });
+  if (!d.niveau) {
+    // Les premières versions posaient un faux historique de démonstration : une œuvre « déjà vue » sans aucune note
+    // au journal n'a jamais été révisée par la personne, elle redevient neuve.
+    const notees = new Set(d.journal.map((n) => n.id));
+    for (const id of Object.keys(d.etats)) if (!notees.has(id) && d.etats[id].state !== 0) delete d.etats[id];
+    // Les œuvres ajoutées étaient rangées d'office en « Autoportrait » ou « Figurations » : elles sont reclassées.
+    for (const c of d.ajoutees) { c.question = classer(c); c.maj = c.maj || 1; }
+    d.niveau = 2;
+  }
+  return d;
 }
 
 export function charger(maintenant = new Date()) {
@@ -40,9 +50,8 @@ export function charger(maintenant = new Date()) {
     const brut = localStorage.getItem(CLE);
     if (brut) d = JSON.parse(brut);
   } catch { d = null; }
-  if (!d || d.version !== VERSION) d = donneesDeDemo(maintenant);
-  d.tags = d.tags || {}; // données enregistrées avant l'arrivée des tags
-  d.supprimees = d.supprimees || []; // œuvres de départ que l'utilisatrice a retirées du mur
+  if (!d || d.version !== VERSION) d = { ...carnetNeuf(maintenant), niveau: 2 };
+  mettreANiveau(d, categorieProposee);
   if (d.jour.date !== cleDuJour(maintenant)) d.jour = { date: cleDuJour(maintenant), nouvelles: 0, revisions: 0 };
   return d;
 }
@@ -56,7 +65,7 @@ export function enregistrer(d) {
 }
 
 export function reinitialiser(maintenant = new Date()) {
-  const d = donneesDeDemo(maintenant);
+  const d = mettreANiveau({ ...carnetNeuf(maintenant), niveau: 2 });
   enregistrer(d);
   return d;
 }

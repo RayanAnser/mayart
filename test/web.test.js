@@ -55,7 +55,7 @@ test('une déclaration préférée l\'emporte, une obsolète est ignorée', () =
 
 test('une œuvre d\'après 1960 sans titre français ni lieu', () => {
   const f = ficheDepuisEntite({ id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [objet('Q159907')], P571: [date(1967)], P186: [objet('Q207849'), objet('Q12321255')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } }, LIBELLES);
-  assert.equal(f.question, 'figurations');
+  assert.equal(f.question, 'contemporain');
   assert.equal(f.titre, 'A Bigger Splash');
   assert.match(f.doutes.titre, /anglais/);
   assert.equal(f.technique, 'Acrylique sur toile');
@@ -175,4 +175,24 @@ test('à pertinence égale, une œuvre qui a sa page Wikipédia passe devant', a
   };
   const r = await chercherSurLeWeb('splash autoportrait', { appel: appelModifie });
   assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q3630743']);
+});
+
+test('une sculpture : profondeur, matériau seul, catégorie et tags proposés', () => {
+  const q = (id) => ({ mainsnak: { snaktype: 'value', datavalue: { value: { id } } } });
+  const cm = (n) => ({ mainsnak: { snaktype: 'value', datavalue: { value: { amount: `+${n}`, unit: 'http://www.wikidata.org/entity/Q174728' } } } });
+  const entite = {
+    id: 'Q777', labels: { fr: { value: 'Maman' } },
+    claims: {
+      P170: [q('Q1')], P186: [q('Q2')], P31: [q('Q3')], P135: [q('Q4')], P180: [q('Q5')],
+      P571: [{ mainsnak: { snaktype: 'value', datavalue: { value: { time: '+1999-00-00T00:00:00Z', precision: 9 } } } }],
+      P2048: [cm(927)], P2049: [cm(891)], P5524: [cm(1024)],
+    },
+  };
+  const f = ficheDepuisEntite(entite, { Q1: 'Louise Bourgeois', Q2: 'bronze', Q3: 'sculpture', Q4: 'art contemporain', Q5: 'araignée' });
+  assert.deepEqual([f.h, f.l, f.p], [927, 891, 1024]);
+  assert.equal(f.technique, 'Bronze');
+  assert.equal(f.doutes.technique, undefined);
+  assert.equal(f.question, 'contemporain');
+  assert.deepEqual(f.suggestions, ['sculpture', 'art contemporain', 'araignée']);
+  assert.match(FILTRE_OEUVRES, /\|P170\|P84$/);
 });
