@@ -263,7 +263,8 @@ a { color: inherit; }
 .tags-fiche { flex: 1; min-width: 0; max-height: 1.75rem; overflow: hidden; }
 .tags-fiche .tag { display: block; max-width: 100%; min-height: 0; line-height: 1.625rem; overflow: hidden; text-overflow: ellipsis; }
 /* Commentaire : une seule ligne sur la fiche, le reste se lit dans sa feuille. */
-.tag-rond { width: 1.75rem; padding: 0; justify-content: center; }
+.tag-rond { width: 2.125rem; min-height: 2.125rem; margin-top: -.1875rem; padding: 0; justify-content: center; }
+.tag-rond svg { width: 1.25rem; height: 1.25rem; }
 .fiche-commentaire {
   display: flex; align-items: center; gap: .375rem; width: 100%; min-height: 1.75rem; margin-top: .3125rem; padding: 0; position: relative;
   background: none; border: 0; color: var(--texte2); font-size: .8125rem; text-align: left;
@@ -560,6 +561,7 @@ label > .doute-note { margin-top: 0; }
 .formulaire { margin-top: var(--e2); }
 .formulaire .principal { margin-top: var(--e5); }
 .deux { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e3); }
+.champ-profondeur { display: flex; flex-direction: column; gap: .375rem; margin-top: var(--e3); font-size: .875rem; color: var(--texte2); }
 .trois { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0 var(--e3); align-items: end; }
 .appareils {
   display: flex; align-items: center; justify-content: center; gap: var(--e2); width: 100%; min-height: 2.75rem; margin-top: var(--e3); padding: 0 var(--e4);
