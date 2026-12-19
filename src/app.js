@@ -3,12 +3,13 @@ import { CATALOGUE } from './catalogue.js';
 import { chercher, normaliser } from './recherche.js';
 import { composerQuiz, composerQuizLibre, juger, TYPES } from './quiz.js';
 import { creerPlanificateur, estNeuve, estEnApprentissage, finDeJournee, libelleIntervalle } from './scheduler.js';
-import { chercherSurLeWeb, telecharger } from './web.js';
+import { chercherSurLeWeb, telecharger, completerDimensions } from './web.js';
+import { MUSEES, appliquerReleve } from './musees.js';
 import { choisirFiche, recherchesPour } from './photo.js';
 import { lireImages, garderImage, oublierImage } from './images.js';
 import { charger, enregistrer as ecrire, rangerLesImagesAPart } from './store.js';
-import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag, tagsSuggeres, supportDe, siecle } from './tags.js';
-import { synchroniser, relier, delier, lireReglage, PHRASE_MIN } from './synchro.js';
+import { tagsEffectifs, ajouterTag, retirerTag, memeTag, nettoyerTag, tagsSuggeres, supportDe } from './tags.js';
+import { synchroniser, lireReglage } from './synchro.js';
 
 const SECONDES_PAR_CARTE = 22;
 const DUREE_ANNULER = 6000;
@@ -26,7 +27,7 @@ function enregistrer(d) { const fait = ecrire(d); prevoirSynchro(); return fait;
 let plan = creerPlanificateur(donnees.reglages);
 let filtre = 'tout'; // catégorie choisie en haut du mur
 let rechercheMur = ''; // barre de recherche du mur
-const filtres = { siecles: new Set(), supports: new Set() }; // feuille « Filtrer »
+const filtres = { ordre: '', supports: new Set() }; // feuille « Filtrer » : ordre par date ('ancien' | 'recent') et supports
 let vue = { nom: 'mur' };
 let derniereNote = null; // pour « Annuler »
 let minuterieToast = null;
@@ -203,11 +204,16 @@ function selection() {
     const exactes = liste.filter((c) => { const t = texteCherchable(c); return mots.every((m) => t.includes(m)); });
     liste = exactes.length ? exactes : (() => { const proches = new Set(chercher(rechercheMur, liste).resultats.map((c) => c.id)); return liste.filter((c) => proches.has(c.id)); })();
   }
-  if (filtres.siecles.size) liste = liste.filter((c) => filtres.siecles.has(siecle(c.date) || 'Sans date'));
   if (filtres.supports.size) liste = liste.filter((c) => filtres.supports.has(supportDe(c) || 'Autre'));
+  // Tri par date : les œuvres sans date restent à la fin dans les deux sens.
+  if (filtres.ordre) {
+    const sens = filtres.ordre === 'ancien' ? 1 : -1;
+    liste = [...liste].sort((a, b) => { const x = annee(a), y = annee(b); return (x === 9999) - (y === 9999) || sens * (x - y); });
+  }
   return liste;
 }
-const nombreDeFiltres = () => filtres.siecles.size + filtres.supports.size;
+const nombreDeFiltres = () => (filtres.ordre ? 1 : 0) + filtres.supports.size;
+const effacerFiltres = () => { filtres.ordre = ''; filtres.supports.clear(); };
 function corpsDuMur() {
   const file = fileDuJour();
   const n = file.cartes.length;
@@ -290,20 +296,19 @@ function vueMur() {
   </main>
   <div class="bas">${navigation('mur')}</div>`;
 }
-// Filtrer : pour l'instant par date (siècle) et par support. D'autres critères viendront s'y ranger.
+// Filtrer : pour l'instant un ordre par date (du plus ancien, du plus récent) et le support. D'autres critères viendront s'y ranger.
 function feuilleFiltres() {
   let f = document.querySelector('.feuille');
   if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
   const dansLaCategorie = ordreDeBase().filter((c) => filtre === 'tout' || c.question === filtre);
   const compter = (valeurDe) => { const m = new Map(); for (const c of dansLaCategorie) { const v = valeurDe(c); m.set(v, (m.get(v) || 0) + 1); } return m; };
-  const parSiecle = [...compter((c) => siecle(c.date) || 'Sans date')].sort((a, b) => (annee(dansLaCategorie.find((c) => (siecle(c.date) || 'Sans date') === a[0])) - annee(dansLaCategorie.find((c) => (siecle(c.date) || 'Sans date') === b[0]))));
   const parSupport = [...compter((c) => supportDe(c) || 'Autre')].sort((a, b) => (a[0] === 'Autre') - (b[0] === 'Autre') || b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
   const groupe = (nom, cle, valeurs) => `<fieldset class="filtre-groupe"><legend>${nom}</legend><div class="tags tags-edition">${valeurs.map(([v, n]) => `<button type="button" class="tag tag-bouton tag-filtre" data-filtrer="${cle}:${ech(v)}" aria-pressed="${filtres[cle].has(v)}">${ech(v === 'Autre' || v === 'Sans date' ? v : v.charAt(0).toUpperCase() + v.slice(1))}<span class="puce-nombre">${n}</span></button>`).join('')}</div></fieldset>`;
   const n = selection().length;
   f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
     <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
       <h2 id="titre-feuille" tabindex="-1">Filtrer</h2>
-      ${groupe('Date', 'siecles', parSiecle)}
+      <fieldset class="filtre-groupe"><legend>Date</legend><div class="tags tags-edition">${[['ancien', 'Du plus ancien'], ['recent', 'Du plus récent']].map(([v, nom]) => `<button type="button" class="tag tag-bouton tag-filtre" data-ordre="${v}" aria-pressed="${filtres.ordre === v}">${nom}</button>`).join('')}</div></fieldset>
       ${groupe('Support', 'supports', parSupport)}
       <button type="button" class="principal" data-action="fermer-feuille"><span>Voir ${n > 1 ? `les ${n} œuvres` : n === 1 ? 'l\'œuvre' : 'le mur'}</span></button>
       ${nombreDeFiltres() ? '<button type="button" class="secondaire secondaire-discret" data-action="effacer-filtres">Effacer les filtres</button>' : ''}
@@ -361,7 +366,7 @@ function origineDe(c) {
   const source = c.source
     ? `Source : <a href="${ech(c.source.url)}" target="_blank" rel="noopener">${ech(c.source.nom)}</a>, ${c.source.verifiee ? 'vérifiée auprès du musée' : 'à confronter au musée'}`
     : 'Fiche saisie à la main';
-  const corrigee = c.corrigee ? ' Fiche corrigée à la main depuis.' : '';
+  const corrigee = `${c.doutes?.musee ? ` ${ech(c.doutes.musee)}` : ''}${c.corrigee ? ' Fiche corrigée à la main depuis.' : ''}${(c.liens || []).filter((m) => m.url !== c.source?.url).map((m) => ` <a href="${ech(m.url)}" target="_blank" rel="noopener">Fiche ${ech(m.nom)}</a>.`).join('')}`;
   return `${source}.${corrigee}${c.imageSousDroits || imageDe(c)?.sousDroits ? ' Image sous droits, pour ton usage personnel.' : ''} ${QUESTIONS[c.question] ? `Catégorie : ${ech(QUESTIONS[c.question])}.` : 'Sans catégorie.'}`;
 }
 
@@ -701,7 +706,7 @@ function fermerFeuille() {
   const f = document.querySelector('.feuille');
   if (!f) return;
   f.remove();
-  racine.querySelector('[data-action="tags"], [data-action="choisir-tag"], [data-action="filtrer"], [data-action="appareils"]')?.focus();
+  racine.querySelector('[data-action="tags"], [data-action="choisir-tag"], [data-action="filtrer"]')?.focus();
 }
 
 // Révision par tag : on entre un tag, ou on en choisit un dans la liste.
@@ -792,7 +797,7 @@ function vueRevisions() {
       ${mode('hasard', 'data-revision="hasard"', 'Aléatoire', `${pluriel(tirage, 'œuvre')} tirée${tirage > 1 ? 's' : ''} au sort.`, `${minutesPour(tirage)} min`)}
       ${mode('quiz', 'data-action="quiz"', 'Quiz', 'Quatre choix, ou la réponse à écrire.', `${pluriel(questions, 'question')}`)}
     </ul>
-    <button type="button" class="appareils" data-action="appareils">${ICONES.appareils}<span data-etat-synchro>${texteSynchro()}</span></button>
+    <button type="button" class="appareils" data-action="synchroniser" aria-label="Mettre à jour maintenant. ${texteSynchro()}">${ICONES.appareils}<span data-etat-synchro role="status">${texteSynchro()}</span></button>
   </main>
   <div class="bas">${navigation('revisions')}</div>`;
 }
@@ -1045,6 +1050,7 @@ function carteDepuisBrouillon(b, id) {
     source: b.source || null, doutes: b.doutes || {},
   };
   if (b.suggestions?.length) c.suggestions = b.suggestions;
+  if (b.liensMusees?.length) c.liens = b.liensMusees;
   if (b.diam && !c.forme) c.diam = nombre(b.diam);
   if (b.imageLibre === false && estDuWeb(b.image)) c.imageSousDroits = true;
   if (c.forme === 'tondo' && c.h) { c.diam = c.h; c.l = c.l || c.h; }
@@ -1071,12 +1077,17 @@ function vueConfirmer() {
       <p class="titre">${ech(c.titre)}</p>
       <dl class="fiche">
         <div class="fiche-gros"><dt>Date</dt><dd>${ech(c.date)}</dd></div>
-        <div class="fiche-gros"><dt>Dimensions</dt><dd class="mesure">${dimensions(c)}</dd></div>
+        <div class="fiche-gros"><dt>Dimensions</dt><dd class="mesure" data-dimensions>${dimensions(c)}</dd></div>
         <div class="fiche-rang"><dt>Technique</dt><dd>${ech(c.technique)}</dd></div>
         <div class="fiche-rang"><dt>Lieu</dt><dd>${ech(c.lieu)}</dd></div>
       </dl>
+      <label class="champ-profondeur">Profondeur (cm)${b.p ? '' : ', pour une œuvre en volume'}
+        <input data-champ="p" data-profondeur value="${b.p ? fr(nombre(b.p)) : ''}" inputmode="decimal" autocomplete="off" placeholder="Par exemple 35"></label>
       ${doutes.map((d) => `<p class="doute-note">${ICONES.doute} ${ech(d)}</p>`).join('')}
-      <p class="legende">Fiche remplie depuis <a href="${ech(b.source.url)}" target="_blank" rel="noopener">${ech(b.source.nom)}</a>, pas encore confrontée au musée.${b.imageLibre === false ? ' L\'image vient de Wikipédia et reste sous droits : elle est gardée sur ton téléphone, pour ton usage personnel.' : ''}</p>
+      <p class="legende" role="status">${b.verification === 'encours' ? 'Je confronte la fiche au musée et à Wikipédia…'
+    : b.source?.verifiee ? `Fiche vérifiée auprès de <a href="${ech(b.source.url)}" target="_blank" rel="noopener">${ech(b.source.nom)}</a>.`
+      : `Fiche remplie depuis <a href="${ech(b.source.url)}" target="_blank" rel="noopener">${ech(b.source.nom)}</a>${b.liensMusees?.length ? ', le musée ne publie pas ses données' : ', aucun musée relié'} : à confronter avant de l'apprendre.`}
+      ${(b.liensMusees || []).filter((m) => m.url !== b.source?.url).map((m) => ` <a href="${ech(m.url)}" target="_blank" rel="noopener">Fiche ${ech(m.nom)}</a>`).join(' ·')}${b.imageLibre === false ? ' L\'image vient de Wikipédia et reste sous droits : elle est gardée sur ton téléphone, pour ton usage personnel.' : ''}</p>
     </div>
     <button type="button" class="principal" data-action="confirmer-ajout"><span>Ajouter au mur</span></button>
     <button type="button" class="secondaire" data-action="corriger">Corriger la fiche d'abord</button>
@@ -1201,11 +1212,37 @@ async function reconnaitrePhoto(photo) {
     const b = { ...fiche, doutes: { ...fiche.doutes }, photo, reconnue };
     if (!b.image) Object.assign(b, { image: photo.src, ratio: photo.ratio });
     preparerImage(b);
+    fiabiliser(b);
     return aller({ nom: 'confirmer', brouillon: b });
   }
   if (fiche) { aller({ nom: 'ajouter' }); return toast(`${r.titre} est déjà sur le mur`, false); }
   // Pas de fiche trouvée sur le web : ce que Claude a reconnu, à vérifier, avec la photo.
   aller({ nom: 'validation', brouillon: brouillonPhoto(photo, { artiste: r.artiste, titre: r.titre, date: r.date, lieu: r.lieu || undefined, reconnue }) });
+}
+
+// Fiabiliser une fiche trouvée sur le web, pendant que la personne la regarde : d'abord le musée qui conserve
+// l'œuvre (sa fiche l'emporte sur Wikidata), puis l'infobox Wikipédia pour les dimensions qui manquent encore.
+function fiabiliser(b) {
+  if (b.attenteFiabilite) return b.attenteFiabilite;
+  const ids = b.musees || [];
+  b.liensMusees = ids.map(({ propriete, id }) => ({ nom: MUSEES[propriete].nom, url: MUSEES[propriete].page(id) }));
+  b.verification = 'encours';
+  b.attenteFiabilite = (async () => {
+    for (const { propriete, id } of ids.filter((x) => MUSEES[x.propriete].donnees)) {
+      const musee = MUSEES[propriete];
+      try {
+        const r = await fetch(adresseServeur(`api/musee?${new URLSearchParams({ source: musee.cle, id })}`), { credentials: 'omit' });
+        if (!r.ok) continue;
+        Object.assign(b, appliquerReleve(b, await r.json(), { nom: musee.nom, url: musee.page(id) }));
+        break;
+      } catch { /* musée injoignable : on garde Wikidata et on le dit */ }
+    }
+    try { Object.assign(b, await completerDimensions(b)); } catch { /* Wikipédia injoignable */ }
+  })().finally(() => {
+    b.verification = 'faite';
+    if (vue.nom === 'confirmer' && vue.brouillon === b && !document.activeElement?.matches('[data-profondeur]')) afficher();
+  });
+  return b.attenteFiabilite;
 }
 
 function preparerImage(b) {
@@ -1225,9 +1262,9 @@ async function enregistrerBrouillon() {
   if (b.enCours) return;
   if (b.edition) return enregistrerModification();
   b.enCours = true;
-  if (b.attente && !b.locale) {
+  if ((b.attente && !b.locale) || b.verification === 'encours') {
     racine.querySelectorAll('.principal').forEach((bouton) => { bouton.setAttribute('aria-busy', 'true'); bouton.querySelector('span').textContent = 'Ajout en cours…'; });
-    await Promise.race([b.attente, pause(PATIENCE_WEB)]);
+    await Promise.race([Promise.all([b.attente, b.attenteFiabilite]), pause(PATIENCE_WEB)]);
   }
   const id = b.id || `perso-${Date.now()}`;
   const nouvelle = carteDepuisBrouillon(b, id);
@@ -1329,38 +1366,16 @@ function texteSynchro() {
   const { dernier } = lireReglage();
   const quandDernier = dernier ? (Date.now() - dernier < 90000 ? 'à l\'instant' : `il y a ${libelleIntervalle(Date.now() - dernier)}`) : '';
   return {
-    non: 'Appareils non reliés', attente: 'Appareils reliés', encours: 'Synchronisation…', ok: `Synchronisé ${quandDernier}`.trim(),
-    reseau: `Hors connexion${quandDernier ? `, synchronisé ${quandDernier}` : ''}`, phrase: 'Phrase secrète refusée', serveur: 'Synchronisation en panne',
+    non: 'Base commune', attente: 'Base commune', encours: 'Mise à jour de la base commune…', ok: `Base commune à jour${quandDernier ? `, ${quandDernier}` : ''}`,
+    reseau: `Hors connexion${quandDernier ? `, base commune vue ${quandDernier}` : ''} : tes changements partiront au retour du réseau`, phrase: 'Base commune refusée par le serveur', serveur: 'Le serveur de la base commune ne répond pas bien',
   }[synchro.etat];
 }
 function majEtatSynchro() {
   document.querySelectorAll('[data-etat-synchro]').forEach((el) => { el.textContent = texteSynchro().replaceAll("'", '’'); });
 }
-function feuilleAppareils() {
-  let f = document.querySelector('.feuille');
-  if (!f) { f = document.createElement('div'); f.className = 'feuille'; document.body.appendChild(f); }
-  const relie = Boolean(lireReglage().phrase);
-  f.innerHTML = `<div class="feuille-fond" data-action="fermer-feuille"></div>
-    <div class="feuille-corps" role="dialog" aria-modal="true" aria-labelledby="titre-feuille">
-      <h2 id="titre-feuille" tabindex="-1">${relie ? 'Tes appareils sont reliés' : 'Relier tes appareils'}</h2>
-      ${relie ? `<p class="legende">Tes œuvres, tes notes, tes tags, tes commentaires et tes images se retrouvent sur chaque appareil où tu as saisi la même phrase secrète. Tout continue de marcher hors connexion : la mise en commun se fait au retour du réseau.</p>
-      <p class="etat-synchro" role="status" data-etat-synchro>${texteSynchro()}</p>
-      <button type="button" class="principal" data-action="synchroniser"><span>Synchroniser maintenant</span></button>
-      <button type="button" class="secondaire" data-action="delier">Ne plus relier cet appareil</button>
-      <p class="legende">Délier garde tout ce qui est sur cet appareil, et n'efface rien ailleurs.</p>`
-    : `<p class="legende">Choisis une phrase secrète et saisis la même sur ton téléphone, ta tablette et ton ordinateur : tes œuvres, tes notes et tes images s'y retrouvent. Toute personne qui connaît la phrase voit ce carnet, alors choisis-la longue et à toi.</p>
-      <form data-form-relier>
-        <label class="champ-phrase" for="phrase">Phrase secrète (${PHRASE_MIN} caractères au moins)
-          <input id="phrase" minlength="${PHRASE_MIN}" maxlength="200" required autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
-        <p class="legende" id="erreur-phrase" role="alert"></p>
-        <button type="submit" class="principal"><span>Relier cet appareil</span></button>
-      </form>`}
-      <button type="button" class="secondaire secondaire-discret" data-action="fermer-feuille">Fermer</button>
-    </div>`;
-  apostrophes(f);
-  document.getElementById('titre-feuille').focus();
-}
 window.addEventListener('online', () => prevoirSynchro(500));
+// Pendant que l'app est ouverte, elle regarde toutes les 30 secondes si un autre appareil a changé quelque chose.
+setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) lancerSynchro(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') prevoirSynchro(300); else if (lireReglage().phrase && !synchro.enCours) lancerSynchro(); });
 
 // ---------- Événements ----------
@@ -1372,7 +1387,7 @@ document.addEventListener('click', (ev) => {
     fermerToast();
     return selonAdresse();
   }
-  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau],[data-filtrer]');
+  const el = ev.target.closest('[data-action],[data-ouvrir],[data-note],[data-filtre],[data-resultat],[data-suggestion],[data-revision],[data-choix],[data-doute],[data-retirer-tag],[data-ajouter-tag],[data-niveau],[data-filtrer],[data-ordre]');
   if (!el) {
     // Toucher la fiche, hors lien et bouton, retourne la carte comme toucher l'œuvre.
     if (ev.target.closest('[data-retour]') && !ev.target.closest('a, button, input')) retourner();
@@ -1381,6 +1396,11 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.ouvrir) return ouvrir(el.dataset.ouvrir);
   if (el.dataset.note) return noter(el.dataset.note);
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
+  if (el.dataset.ordre) {
+    filtres.ordre = filtres.ordre === el.dataset.ordre ? '' : el.dataset.ordre;
+    feuilleFiltres(); majMur();
+    return document.querySelector(`.feuille [data-ordre="${el.dataset.ordre}"]`)?.focus();
+  }
   if (el.dataset.filtrer) {
     const [cle, ...reste] = el.dataset.filtrer.split(':'); const valeur = reste.join(':');
     if (!filtres[cle].delete(valeur)) filtres[cle].add(valeur);
@@ -1405,6 +1425,7 @@ document.addEventListener('click', (ev) => {
     if (el.dataset.imagePour) return donnerLImage(el.dataset.imagePour, r);
     const brouillon = { ...r, doutes: { ...r.doutes } };
     preparerImage(brouillon);
+    fiabiliser(brouillon);
     return aller({ nom: 'confirmer', brouillon });
   }
   const actions = {
@@ -1424,15 +1445,13 @@ document.addEventListener('click', (ev) => {
     'fermer-feuille': fermerFeuille,
     'remplir-moi-meme': () => aller({ nom: 'validation', brouillon: brouillonPhoto(vue.photo) }),
     filtrer: () => { feuilleFiltres(); document.getElementById('titre-feuille').focus(); },
-    'effacer-filtres': () => { filtres.siecles.clear(); filtres.supports.clear(); feuilleFiltres(); majMur(); document.getElementById('titre-feuille').focus(); },
-    'tout-montrer': () => { rechercheMur = ''; filtres.siecles.clear(); filtres.supports.clear(); afficher(); racine.querySelector('[data-recherche-mur]')?.focus({ preventScroll: true }); },
+    'effacer-filtres': () => { effacerFiltres(); feuilleFiltres(); majMur(); document.getElementById('titre-feuille').focus(); },
+    'tout-montrer': () => { rechercheMur = ''; effacerFiltres(); afficher(); racine.querySelector('[data-recherche-mur]')?.focus({ preventScroll: true }); },
     'fermer-conseil': () => { donnees.conseilIPhoneVu = true; ecrire(donnees); racine.querySelector('.conseil')?.remove(); },
     commentaire: feuilleCommentaire,
     modifier: modifierCarte,
     'annuler-modification': () => aller(vue.retour?.nom === 'carte' && carte(vue.retour.id) ? vue.retour : { nom: 'mur' }),
-    appareils: feuilleAppareils,
     synchroniser: () => lancerSynchro(),
-    delier: () => { delier(); synchro.etat = 'non'; feuilleAppareils(); majEtatSynchro(); toast('Cet appareil n\'est plus relié. Tout ce qu\'il contient est gardé.', false); },
     supprimer: feuilleSuppression,
     'confirmer-suppression': supprimerCarte,
     quiz: feuilleNiveauQuiz,
@@ -1472,6 +1491,12 @@ document.addEventListener('change', async (ev) => {
 document.addEventListener('input', (ev) => {
   if ('recherche' in ev.target.dataset) { recherche = ev.target.value; chercherSurInternet(); majResultats(); }
   if ('rechercheMur' in ev.target.dataset) { rechercheMur = ev.target.value; majMur(); }
+  // Écran de confirmation : les dimensions suivent la profondeur tapée.
+  if ('profondeur' in ev.target.dataset && vue.nom === 'confirmer') {
+    vue.brouillon.p = ev.target.value.trim();
+    const dd = racine.querySelector('[data-dimensions]');
+    if (dd) dd.textContent = dimensions(carteDepuisBrouillon(vue.brouillon, 'brouillon'));
+  }
   if ('tagRecherche' in ev.target.dataset) {
     rechercheTag = ev.target.value;
     const liste = document.getElementById('tags-a-choisir');
@@ -1485,16 +1510,6 @@ document.addEventListener('submit', (ev) => {
   if ('formulaire' in ev.target.dataset) return enregistrerBrouillon();
   if ('formQuiz' in ev.target.dataset) return repondreLibre();
   if ('formCommentaire' in ev.target.dataset) return enregistrerCommentaire(ev.target.querySelector('textarea').value);
-  if ('formRelier' in ev.target.dataset) {
-    const phrase = ev.target.querySelector('input').value.trim();
-    if (phrase.length < PHRASE_MIN) { document.getElementById('erreur-phrase').textContent = `Il faut au moins ${PHRASE_MIN} caractères.`; return undefined; }
-    relier(phrase);
-    feuilleAppareils();
-    return lancerSynchro().then(() => {
-      if (synchro.etat === 'ok') toast('Appareil relié : tout est mis en commun', false);
-      else if (synchro.etat === 'reseau') toast('Appareil relié. La mise en commun se fera dès que le serveur répondra.', false);
-    });
-  }
   if ('formTag' in ev.target.dataset) {
     const champ = ev.target.querySelector('input');
     if (nettoyerTag(champ.value)) changerTags(ajouterTag, champ.value);
@@ -1678,5 +1693,22 @@ imagesLues.then(() => prevoirSynchro(200));
 // Hors connexion : un service worker garde l'app et ses images sur l'appareil. Seulement sur un vrai site
 // (pas dans un fichier ouvert à la main, ni dans une page d'essai qui l'interdit).
 try {
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    // Une app installée reste ouverte en arrière-plan : à chaque retour, elle vérifie s'il existe une nouvelle version.
+    // Quand elle arrive, l'app se recharge d'elle-même, sauf au milieu d'une carte ou d'une saisie (elle attend le mur).
+    const dejaControlee = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.register('sw.js').then((inscription) => {
+      if (!inscription) return;
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inscription.update().catch(() => {}); });
+      setInterval(() => inscription.update().catch(() => {}), 10 * 60000);
+    }).catch(() => {});
+    let nouvelleVersion = false;
+    const rechargerSiPossible = () => {
+      if (!nouvelleVersion || !['mur', 'revisions'].includes(vue.nom) || document.querySelector('.feuille, .plein') || document.activeElement?.matches('input, textarea')) return;
+      nouvelleVersion = false; location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!dejaControlee) return; nouvelleVersion = true; rechargerSiPossible(); });
+    document.addEventListener('click', () => setTimeout(rechargerSiPossible, 0));
+    document.addEventListener('visibilitychange', rechargerSiPossible);
+  }
 } catch { /* le navigateur refuse : l'app marche quand même, avec le réseau */ }

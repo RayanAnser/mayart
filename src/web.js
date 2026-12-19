@@ -6,13 +6,26 @@
 // qu'une vignette sur Wikipédia ; elle est proposée pour un usage personnel de révision et marquée comme telle.
 
 import { categorieProposee } from './cards.js';
+import { identifiantsMusees } from './musees.js';
 
 const ENTITE = 'http://www.wikidata.org/entity/';
 // Peinture, photographie, dessin, estampe, sculpture, œuvre d'art (classe générale).
 const TYPES_D_OEUVRE = ['Q3305213', 'Q125191', 'Q93184', 'Q11060274', 'Q860861', 'Q838948'];
 // Tout type d'œuvre : en plus de ces classes, tout ce qui a un créateur (P170) ou un architecte (P84) déclaré,
 // ce qui couvre installations, performances, vidéos, objets, édifices, sans tenir la liste de chaque classe.
-export const FILTRE_OEUVRES = `haswbstatement:${TYPES_D_OEUVRE.map((q) => `P31=${q}`).join('|')}|P170|P84`;
+// Sont écartés : les personnes, les musées (qui ont un architecte) et les expositions (qui ont un commissaire-créateur).
+const PAS_DES_OEUVRES = ['Q5', 'Q33506', 'Q207694', 'Q464980', 'Q667276'];
+export const FILTRE_OEUVRES = `haswbstatement:${TYPES_D_OEUVRE.map((q) => `P31=${q}`).join('|')}|P170|P84 ${PAS_DES_OEUVRES.map((q) => `-haswbstatement:P31=${q}`).join(' ')}`;
+// Une entité est une œuvre si elle a un auteur (créateur ou architecte) ou un type d'œuvre, et n'est pas une personne, un musée, une exposition.
+// Ont aussi un « créateur » sur Wikidata sans être des œuvres d'art : personnages de fiction, séries, films, livres,
+// jeux, chansons, logiciels, sites, marques. Écartés après coup (la requête de recherche a une longueur limitée).
+const HORS_SUJET = ['Q15632617', 'Q95074', 'Q15773347', 'Q80447738', 'Q5398426', 'Q581714', 'Q1259759', 'Q63952888', 'Q21198342', 'Q8274', 'Q1004', 'Q838795',
+  'Q11424', 'Q24856', 'Q7725634', 'Q47461344', 'Q571', 'Q7889', 'Q7366', 'Q482994', 'Q7397', 'Q35127', 'Q167270', 'Q431289', 'Q2088357', 'Q17537576'];
+export function estUneOeuvre(entite) {
+  const types = declarations(entite, 'P31').map((v) => v.id);
+  if (types.some((t) => PAS_DES_OEUVRES.includes(t) || HORS_SUJET.includes(t))) return false;
+  return declarations(entite, 'P170').length > 0 || declarations(entite, 'P84').length > 0 || types.some((t) => TYPES_D_OEUVRE.includes(t));
+}
 const AUTOPORTRAIT = 'Q192110'; // genre « autoportrait »
 const SUJETS_MAX = 3;
 const EN_CM = { Q174728: 1, Q11573: 100, Q174789: 0.1, Q218593: 2.54 }; // cm, m, mm, pouce
@@ -100,9 +113,39 @@ export function ficheDepuisEntite(entite, libelles = {}) {
     image: null, ratio: null, alt: '',
     source: { nom: 'Wikidata', url: `https://www.wikidata.org/wiki/${entite.id}`, verifiee: false },
     doutes,
+    musees: identifiantsMusees(entite),
     fichier: declarations(entite, 'P18')[0] || null,
     pages: { fr: entite.sitelinks?.frwiki?.title || null, en: entite.sitelinks?.enwiki?.title || null },
   };
+}
+
+// ---------- Dimensions lues dans l'infobox Wikipédia ----------
+// Wikidata n'a souvent pas la profondeur d'une sculpture, alors que l'infobox de sa page Wikipédia l'a
+// (« profondeur = 35 » en français, « length_metric = 114.3 » en anglais, en centimètres l'une et l'autre).
+const CHAMPS_INFOBOX = {
+  fr: { h: ['hauteur'], l: ['largeur'], p: ['profondeur', 'longueur'], diam: ['diamètre'] },
+  en: { h: ['height_metric'], l: ['width_metric'], p: ['length_metric', 'depth_metric'], diam: ['diameter_metric'] },
+};
+const valeurCm = (brut) => {
+  const propre = String(brut).replace(/<ref[^>]*\/>/g, '').replace(/<ref[^>]*>[\s\S]*?<\/ref>/g, '').replace(/\{\{[^}]*\}\}/g, '').replace(/&nbsp;/g, ' ');
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b/.exec(propre);
+  if (!m) return null;
+  const n = Number(m[1].replace(',', '.'));
+  const facteur = { mm: 0.1, m: 100 }[m[2]] || 1;
+  return n > 0 ? Math.round(n * facteur * 10) / 10 : null;
+};
+export function dimensionsDepuisInfobox(wikitexte, langue) {
+  const champs = CHAMPS_INFOBOX[langue];
+  const sortie = {};
+  if (!champs || !wikitexte) return sortie;
+  for (const [cle, noms] of Object.entries(champs)) {
+    for (const nom of noms) {
+      const ligne = new RegExp(`^\\s*\\|\\s*${nom}\\s*=([^\\n|]*)`, 'im').exec(wikitexte);
+      const v = ligne && valeurCm(ligne[1]);
+      if (v) { sortie[cle] = v; break; }
+    }
+  }
+  return sortie;
 }
 
 // ---------- Saisie partielle et fautes de frappe ----------
@@ -134,6 +177,22 @@ async function api(base, parametres, ctx) {
   if (!reponse.ok) throw new Error(`réponse ${reponse.status}`);
   return reponse.json();
 }
+
+// Wikipédia trouve mieux une œuvre décrite avec des mots courants (« cattelan banane » donne Comedian) :
+// ses pages, dans l'ordre de pertinence, donnent leurs éléments Wikidata.
+async function parWikipedia(requete, ctx) {
+  const r = await api(wikipedia('fr'), { action: 'query', generator: 'search', gsrsearch: requete, gsrlimit: '10', prop: 'pageprops', ppprop: 'wikibase_item' }, ctx);
+  return Object.values(r.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => p.pageprops?.wikibase_item).filter(Boolean);
+}
+// Une demande qui nomme un artiste (« picasso », « ron mueck ») : ses œuvres les plus citées.
+async function parArtiste(requete, ctx) {
+  const r = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `${requete} haswbstatement:P31=Q5 haswbstatement:P106`, srlimit: '1', srprop: '' }, ctx);
+  const personne = r.query?.search?.[0]?.title;
+  if (!personne) return { personne: null, ids: [] };
+  const oeuvres = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `haswbstatement:P170=${personne}`, srlimit: '25', srprop: '', srsort: 'incoming_links_desc' }, ctx);
+  return { personne, ids: (oeuvres.query?.search || []).map((s) => s.title) };
+}
+const motsDe = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 async function trouver(requete, ctx) {
   const r = await api(WIKIDATA, { action: 'query', list: 'search', srsearch: `${requete} ${FILTRE_OEUVRES}`, srlimit: '10', srprop: '' }, ctx);
@@ -168,8 +227,9 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
   const demande = requete.trim();
   const [exacte, ...souples] = variantes(demande);
   if (!exacte) return { resultats: [], suggestion: null };
-  const [tels, propose, ...approches] = await Promise.all([
+  const [tels, propose, wiki, artiste, ...approches] = await Promise.all([
     trouver(exacte, ctx), correction(demande, ctx).catch(() => null),
+    parWikipedia(demande, ctx).catch(() => []), parArtiste(exacte, ctx).catch(() => ({ personne: null, ids: [] })),
     ...souples.map((v) => trouver(v, ctx).catch(() => ({ ids: [], total: 0 }))),
   ]);
   // D'abord ce qui correspond mot pour mot, puis la saisie en cours, puis les mots approchants.
@@ -180,11 +240,31 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
     if (corriges.total > tels.total * NETTEMENT_PLUS) { suggestion = propose; ids = [...corriges.ids, ...ids]; }
   }
   ids = distincts(ids).slice(0, MAXIMUM);
-  if (!ids.length) return { resultats: [], suggestion };
+  // Score de chaque candidat : sa place dans chaque source (la meilleure compte), plus sa notoriété, mesurée ensuite
+  // au nombre de Wikipédias qui lui consacrent une page.
+  const score = new Map();
+  const noter = (id, points) => score.set(id, Math.max(score.get(id) ?? -Infinity, points));
+  ids.forEach((id, i) => noter(id, 100 - i * 3));
+  wiki.slice(0, 8).forEach((id, i) => noter(id, 102 - i * 3));
+  // Ses œuvres passent devant quand la demande ne contient que le nom de l'artiste.
+  artiste.ids.forEach((id, i) => noter(id, 70 - i));
+  const tous = distincts([...ids, ...wiki.slice(0, 8), ...artiste.ids, ...(artiste.personne ? [artiste.personne] : [])]).slice(0, 50);
+  if (!tous.length) return { resultats: [], suggestion };
 
-  const { entities: entites = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims|sitelinks', languages: 'fr|en', sitefilter: 'frwiki|enwiki' }, ctx);
+  const { entities: entites = {} } = await api(WIKIDATA, { action: 'wbgetentities', ids: tous.join('|'), props: 'labels|claims|sitelinks', languages: 'fr|en' }, ctx);
+  // La demande n'est que le nom de l'artiste (« picasso ») : ses œuvres les plus connues passent devant tout le reste.
+  const personne = entites[artiste.personne];
+  const nom = motsDe(`${personne?.labels?.fr?.value || ''} ${personne?.labels?.en?.value || ''}`);
+  if (personne && motsDe(demande).every((m) => nom.includes(m))) artiste.ids.forEach((id, i) => noter(id, 110 - i));
   // Wikidata rend 50 libellés par appel : trois appels au plus, en parallèle.
-  const lies = distincts(Object.values(entites).flatMap(identifiantsLies)).slice(0, 150);
+  // Seules les vraies œuvres restent, classées par score puis notoriété ; les 15 premières sont gardées.
+  const sitelinks = (e) => Object.keys(e.sitelinks || {}).length;
+  const oeuvres = tous.map((id) => entites[id]).filter((e) => e && !('missing' in e) && estUneOeuvre(e))
+    // Un édifice (un architecte, pas d'artiste) reste trouvable mais passe après les œuvres.
+    .map((e) => ({ e, total: (score.get(e.id) ?? 0) + 4 * Math.log2(1 + sitelinks(e)) - (declarations(e, 'P170').length ? 0 : declarations(e, 'P84').length ? 30 : 0) }))
+    .sort((a, b) => b.total - a.total).slice(0, MAXIMUM).map((x) => x.e);
+  if (!oeuvres.length) return { resultats: [], suggestion };
+  const lies = distincts(oeuvres.flatMap(identifiantsLies)).slice(0, 150);
   const libelles = {};
   const lots = []; for (let i = 0; i < lies.length; i += 50) lots.push(lies.slice(i, i + 50));
   const reponses = await Promise.all(lots.map((lot, i) => {
@@ -192,11 +272,8 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
     return i === 0 ? appelLot : appelLot.catch(() => ({})); // le premier lot porte les artistes : sans lui, pas de fiche
   }));
   for (const r of reponses) for (const e of Object.values(r.entities || {})) libelles[e.id] = e.labels?.fr?.value || e.labels?.en?.value;
-  const fiches = ids.map((id) => entites[id]).filter((e) => e && !('missing' in e)).map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
+  const fiches = oeuvres.map((e) => ficheDepuisEntite(e, libelles)).filter((f) => f.titre);
   const q = (f) => f.source.url.split('/').pop();
-  // Les œuvres qui ont leur page Wikipédia (les plus étudiées) passent devant les homonymes et les copies.
-  const notoriete = (f) => (f.pages.fr || f.pages.en ? 1 : 0);
-  fiches.sort((a, b) => notoriete(b) - notoriete(a));
 
   // Image libre d'abord (celle que Wikidata désigne) ; à défaut, la vignette de la page Wikipédia de l'œuvre.
   const libres = await vignettes(WIKIDATA, fiches.filter((f) => f.fichier).map(q), ctx).catch(() => ({}));
@@ -206,9 +283,33 @@ export async function chercherSurLeWeb(requete, { signal, appel = (adresse, opti
     const libre = libres[q(f)];
     const image = libre || enFrancais[f.pages.fr] || enAnglais[f.pages.en];
     if (image) Object.assign(f, { image: image.src, ratio: image.ratio, imageLibre: Boolean(libre) });
+    f.pagesWiki = f.pages; // gardées pour compléter les dimensions quand la fiche est choisie
     delete f.fichier; delete f.pages;
   }
   return { resultats: fiches, suggestion };
+}
+
+// Une fiche choisie : ce qui manque à ses dimensions est cherché dans l'infobox de sa page Wikipédia, en français
+// puis en anglais. Wikidata garde la priorité : seuls les champs vides sont remplis. Renvoie ce qu'il faut ajouter.
+export async function completerDimensions(fiche, { signal, appel = (adresse, options) => fetch(adresse, options) } = {}) {
+  const ctx = { signal, appel };
+  const manque = ['h', 'l', 'p'].filter((k) => !fiche[k]);
+  if (!manque.length || fiche.diam) return {};
+  const ajout = {};
+  for (const langue of ['fr', 'en']) {
+    const page = fiche.pagesWiki?.[langue];
+    if (!page) continue;
+    const r = await api(wikipedia(langue), { action: 'parse', page, prop: 'wikitext', section: '0', redirects: '1' }, ctx).catch(() => null);
+    const trouve = dimensionsDepuisInfobox(r?.parse?.wikitext?.['*'], langue);
+    for (const k of [...manque, 'diam']) if (trouve[k] && !(k in ajout) && !fiche[k]) ajout[k] = trouve[k];
+    if (manque.every((k) => k in ajout)) break;
+  }
+  if (Object.keys(ajout).length) {
+    const noms = { h: 'hauteur', l: 'largeur', p: 'profondeur', diam: 'diamètre' };
+    const liste = Object.keys(ajout).map((k) => noms[k]);
+    ajout.doutes = { ...fiche.doutes, dimensions: [fiche.doutes?.dimensions, `${liste.join(', ').replace(/^./, (c) => c.toUpperCase())} repris${liste.length > 1 ? 'es' : 'e'} de l'infobox Wikipédia.`].filter(Boolean).join(' ') };
+  }
+  return ajout;
 }
 
 // Télécharge l'image choisie pour la garder sur le téléphone (révision hors connexion).

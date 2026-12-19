@@ -42,8 +42,12 @@ console.log('« zzzz » :', await texte(p, '.mur-vide')); await shot(p, 'r-mur-v
 await clic(p, '[data-action="tout-montrer"]'); await p.waitForTimeout(100);
 await p.tap('[data-action="filtrer"]'); await p.waitForSelector('.feuille'); await shot(p, 'r-filtres');
 console.log('filtres proposés :', await p.evaluate(() => [...document.querySelectorAll('.filtre-groupe')].map((g) => `${g.querySelector('legend').textContent} : ${[...g.querySelectorAll('button')].map((b) => b.textContent).join(', ')}`).join(' || ')));
-await clic(p, '[data-filtrer="siecles:XVIIe siècle"]'); await clic(p, '[data-filtrer="supports:toile"]'); await p.waitForTimeout(100);
-console.log('XVIIe + toile :', await texte(p, '.feuille .principal'), '| focus gardé sur le filtre :', await p.evaluate(() => document.activeElement.dataset.filtrer));
+await clic(p, '[data-ordre="ancien"]'); await p.waitForTimeout(100);
+console.log('du plus ancien, 4 premières :', await p.evaluate(() => [...document.querySelectorAll('#mur-corps .tuile')].slice(0, 4).map((t) => t.getAttribute('aria-label').slice(0, 40))));
+await clic(p, '[data-ordre="recent"]'); await p.waitForTimeout(100);
+console.log('du plus récent, 4 premières :', await p.evaluate(() => [...document.querySelectorAll('#mur-corps .tuile')].slice(0, 4).map((t) => t.getAttribute('aria-label').slice(0, 40))), '| un seul ordre actif :', await p.evaluate(() => document.querySelectorAll('[data-ordre][aria-pressed="true"]').length));
+await clic(p, '[data-filtrer="supports:toile"]'); await p.waitForTimeout(100);
+console.log('récent + toile :', await texte(p, '.feuille .principal'), '| focus gardé sur le filtre :', await p.evaluate(() => document.activeElement.dataset.filtrer));
 await clic(p, '.feuille .principal'); await p.waitForTimeout(100);
 console.log('mur filtré :', await tuiles(p), '| pastille :', await texte(p, '.pastille-nombre')); await shot(p, 'r-mur-filtre');
 // Feuilleter suit la sélection.
@@ -91,22 +95,17 @@ for (const [w, h] of [[360, 640], [390, 844], [430, 932]]) {
 }
 
 // ---------- Synchronisation : deux appareils, une phrase ----------
-const PHRASE = `olive farcie ${Date.now()}`;
+// Plus de phrase à saisir : chaque appareil rejoint seul la base commune.
 const relier = async (page) => {
   await clic(page, '.nav a[href="#revisions"]'); await page.waitForSelector('.appareils');
-  await clic(page, '.appareils'); await page.waitForSelector('#phrase');
-  await page.fill('#phrase', PHRASE); await clic(page, '[data-form-relier] .principal');
-  await page.waitForFunction(() => /Synchronisé/.test(document.querySelector('.etat-synchro')?.textContent || ''), null, { timeout: 8000 });
+  await page.waitForFunction(() => /à jour/.test(document.querySelector('[data-etat-synchro]')?.textContent || ''), null, { timeout: 8000 });
 };
 const synchroniser = async (page) => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(1500); };
-await clic(p, '.nav a[href="#revisions"]'); await p.waitForSelector('.appareils'); console.log('Révisions, avant :', await texte(p, '.appareils'));
-await p.tap('.appareils'); await p.waitForSelector('#phrase'); await shot(p, 'r-relier'); await clic(p, '[data-action="fermer-feuille"]');
-await relier(p); await shot(p, 'r-relie'); console.log('téléphone relié :', await texte(p, '.etat-synchro'));
-await clic(p, '[data-action="fermer-feuille"]');
+await relier(p); await shot(p, 'r-relie'); console.log('téléphone, sans rien faire :', await texte(p, '.appareils'));
 const o = await appareil(1280, 800);
 // L'ordinateur a de son côté une note sur Dürer et supprime Poussin avant d'être relié.
 await o.click('[data-ouvrir="poussin"]'); await o.waitForSelector('.carte'); await o.click('[data-action="supprimer"]'); await o.click('[data-action="confirmer-suppression"]'); await o.waitForTimeout(200); await o.keyboard.press('Escape'); await o.waitForSelector('.mur');
-await relier(o); console.log('ordinateur relié :', await texte(o, '.etat-synchro')); await o.click('[data-action="fermer-feuille"]');
+await relier(o); await o.waitForTimeout(2600); console.log('ordinateur, sans rien faire :', await texte(o, '.appareils'));
 await o.click('.nav a[href="#mur"]'); await o.waitForSelector('.tuile');
 const lire = (page) => page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mayart-proto-v1')); return { commentaire: (d.commentaires.eyck || '').slice(0, 20), tags: d.tags.eyck?.ajoutes, correction: d.modifiees.eyck, supprimees: d.supprimees, journal: d.journal.length }; });
 console.log('ordinateur, reçu du téléphone :', JSON.stringify(await lire(o)));
@@ -131,10 +130,14 @@ await p.setInputFiles('[data-image="bacon-freud"]', { name: 'bacon.png', mimeTyp
 await synchroniser(o); await o.reload(); await o.waitForSelector('.tuile'); await o.waitForTimeout(500);
 console.log('image du téléphone arrivée sur l\'ordinateur :', (await tuiles(o)).includes('bacon-freud'));
 // Un troisième appareil neuf saisit la phrase : il retrouve tout.
-const t = await appareil(768, 1024); await relier(t); await clic(t, '[data-action="fermer-feuille"]'); await clic(t, '.nav a[href="#mur"]'); await t.waitForSelector('.tuile');
+const t = await appareil(768, 1024); await relier(t); await clic(t, '.nav a[href="#mur"]'); await t.waitForSelector('.tuile');
 console.log('tablette neuve :', JSON.stringify(await lire(t)), '| Bacon avec image :', (await tuiles(t)).includes('bacon-freud'), '|', await etats(t));
-// Mauvaise phrase trop courte.
-const u = await appareil(); await clic(u, '.nav a[href="#revisions"]'); await u.tap('.appareils'); await u.fill('#phrase', 'court'); await u.evaluate(() => document.querySelector('[data-form-relier]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-console.log('phrase trop courte :', await texte(u, '#erreur-phrase'));
+// Profondeur depuis une recherche : l'écran de confirmation la propose et les dimensions suivent.
+const c = await appareil();
+await clic(c, '.nav-plus'); await c.fill('[data-recherche]', 'delacroix'); await c.waitForSelector('[data-resultat]:not([disabled])');
+await clic(c, '[data-resultat]:not([disabled])'); await c.waitForSelector('[data-profondeur]');
+await c.fill('[data-profondeur]', '4,5'); console.log('confirmation, dimensions avec profondeur :', await texte(c, '[data-dimensions]')); await shot(c, 'r-confirmer-profondeur');
+await clic(c, '[data-action="confirmer-ajout"]'); await c.waitForSelector('.mur'); await c.waitForTimeout(300);
+console.log('œuvre ajoutée, profondeur gardée :', await c.evaluate(() => JSON.parse(localStorage.getItem('mayart-proto-v1')).ajoutees.at(-1).p));
 console.log('erreurs :', erreurs);
 await browser.close();

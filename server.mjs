@@ -9,6 +9,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reconnaitre, TAILLE_MAX } from './serveur/reconnaitre.mjs';
 import { creerRangement, TAILLE_CARNET, TAILLE_IMAGE } from './serveur/carnets.mjs';
+import { lireFicheMusee } from './serveur/musees.mjs';
 
 const RACINE = fileURLToPath(new URL('./public/', import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -92,6 +93,13 @@ async function routeCarnet(requete, reponse, cors, url) {
 createServer(async (requete, reponse) => {
   try {
     const url = new URL(requete.url, 'http://x');
+    if (url.pathname === '/api/musee') {
+      const cors = entetesCors(requete);
+      if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }
+      if (tropDEnvois(ipDe(requete), SYNCHROS_PAR_HEURE, synchros)) { json(reponse, 429, { erreur: 'limite' }, cors); return; }
+      const r = await lireFicheMusee(url.searchParams.get('source'), url.searchParams.get('id'));
+      json(reponse, r.statut, r.corps, cors); return;
+    }
     if (url.pathname === '/api/carnet' || url.pathname === '/api/carnet/image') {
       const cors = entetesCors(requete);
       if (requete.method === 'OPTIONS') { reponse.writeHead(204, cors).end(); return; }

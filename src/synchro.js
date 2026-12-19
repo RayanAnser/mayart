@@ -2,15 +2,19 @@
 // réseau est là, il est fusionné avec la copie gardée par le serveur. Indépendant de l'interface : l'app fournit
 // de quoi lire et remplacer le carnet et ses images.
 //
-// Les appareils d'une même personne se reconnaissent par une phrase secrète, saisie une fois sur chacun.
+// Une seule base commune pour toutes les installations de Mayart : aucun réglage à faire sur un appareil.
 import { fusionner, identiques, pourEnvoi } from './fusion.js';
 
 const CLE = 'mayart-synchro';
 export const PHRASE_MIN = 8;
+// Le nom du carnet commun sur le serveur.
+export const CARNET_COMMUN = 'mayart-carnet-commun';
 const ESSAIS = 3;
 
 export function lireReglage() {
-  try { return JSON.parse(localStorage.getItem(CLE)) || {}; } catch { return {}; }
+  let r = {};
+  try { r = JSON.parse(localStorage.getItem(CLE)) || {}; } catch { r = {}; }
+  return { ...r, phrase: CARNET_COMMUN };
 }
 function ecrireReglage(r) { try { localStorage.setItem(CLE, JSON.stringify(r)); } catch { /* stockage refusé : la phrase sera redemandée */ } }
 export function relier(phrase) { ecrireReglage({ phrase: phrase.trim(), dernier: 0 }); }

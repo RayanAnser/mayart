@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES } from '../src/web.js';
+import { dimensionsDepuisInfobox, completerDimensions, ficheDepuisEntite, identifiantsLies, techniqueLisible, chercherSurLeWeb, variantes, FILTRE_OEUVRES } from '../src/web.js';
 
 // Entités au format de l'API Wikidata (wbgetentities), réduites aux champs lus.
 const valeur = (v, rank = 'normal') => ({ rank, mainsnak: { snaktype: 'value', datavalue: { value: v } } });
@@ -82,13 +82,16 @@ test('la recherche est limitée aux œuvres d\'art', () => {
 
 // ---------- Recherche complète, avec un faux réseau qui répond comme les API de Wikimedia ----------
 const HOCKNEY = { id: 'Q673984', labels: { en: { value: 'A Bigger Splash' } }, claims: { P170: [objet('Q159907')], P571: [date(1967)], P186: [objet('Q207849'), objet('Q12321255')], P195: [objet('Q430682')] }, sitelinks: { enwiki: { title: 'A Bigger Splash' } } };
-function fauxReseau({ recherches, suggestion = null, totaux = {} }) {
+function fauxReseau({ recherches, suggestion = null, totaux = {}, pagesWiki = {}, artistes = {}, oeuvresDe = {}, autres = {} }) {
   const appels = [];
   const appel = async (adresse) => {
     const u = new URL(adresse); const p = u.searchParams; appels.push(adresse);
     assert.equal(p.get('origin'), '*');
     let corps = {};
-    if (p.get('list') === 'search' && u.host === 'fr.wikipedia.org') corps = { query: { searchinfo: suggestion ? { suggestion } : {} } };
+    if (p.get('generator') === 'search') corps = { query: { pages: Object.fromEntries((pagesWiki[p.get('gsrsearch')] || []).map((q, i) => [i, { index: i + 1, pageprops: { wikibase_item: q } }])) } };
+    else if (p.get('list') === 'search' && p.get('srsearch').includes('P31=Q5 haswbstatement:P106')) corps = { query: { search: (artistes[p.get('srsearch').split(' haswbstatement')[0]] || []).map((title) => ({ title })) } };
+    else if (p.get('list') === 'search' && p.get('srsearch').startsWith('haswbstatement:P170=')) corps = { query: { search: (oeuvresDe[p.get('srsearch').split('=')[1]] || []).map((title) => ({ title })) } };
+    else if (p.get('list') === 'search' && u.host === 'fr.wikipedia.org') corps = { query: { searchinfo: suggestion ? { suggestion } : {} } };
     else if (p.get('list') === 'search') {
       assert.ok(p.get('srsearch').endsWith(FILTRE_OEUVRES));
       const trouves = recherches[p.get('srsearch').replace(` ${FILTRE_OEUVRES}`, '')] || [];
@@ -96,7 +99,7 @@ function fauxReseau({ recherches, suggestion = null, totaux = {} }) {
     } else if (p.get('action') === 'wbgetentities' && p.get('props') === 'labels') {
       corps = { entities: Object.fromEntries(p.get('ids').split('|').map((id) => [id, { id, labels: LIBELLES[id] ? { fr: { value: LIBELLES[id] } } : {} }])) };
     } else if (p.get('action') === 'wbgetentities') {
-      const connues = { Q3630743: REMBRANDT, Q673984: HOCKNEY };
+      const connues = { Q3630743: REMBRANDT, Q673984: HOCKNEY, ...autres };
       corps = { entities: Object.fromEntries(p.get('ids').split('|').map((id) => [id, connues[id] || { id, missing: '' }])) };
     } else if (p.get('prop') === 'pageimages' && u.host === 'www.wikidata.org') {
       corps = { query: { pages: { 1: { title: 'Q3630743', thumbnail: { source: 'https://upload.wikimedia.org/libre.jpg', width: 640, height: 800 } } } } };
@@ -194,5 +197,38 @@ test('une sculpture : profondeur, matériau seul, catégorie et tags proposés',
   assert.equal(f.doutes.technique, undefined);
   assert.equal(f.question, 'contemporain');
   assert.deepEqual(f.suggestions, ['sculpture', 'art contemporain', 'araignée']);
-  assert.match(FILTRE_OEUVRES, /\|P170\|P84$/);
+  assert.match(FILTRE_OEUVRES, /\|P170\|P84 -haswbstatement:P31=Q5 /);
+});
+
+test('Wikipédia apporte l\'œuvre que Wikidata ne trouve pas ; une personne ou un musée ne sont jamais proposés', async () => {
+  const PERSONNE = { id: 'Q42', labels: { fr: { value: 'David Hockney' } }, claims: { P31: [objet('Q5')] } };
+  const MUSEE = { id: 'Q43', labels: { fr: { value: 'Tate' } }, claims: { P31: [objet('Q33506')], P84: [objet('Q1')] } };
+  const { appel } = fauxReseau({ recherches: {}, pagesWiki: { 'piscine californienne': ['Q42', 'Q43', 'Q673984'] }, autres: { Q42: PERSONNE, Q43: MUSEE } });
+  const r = await chercherSurLeWeb('piscine californienne', { appel });
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984']);
+});
+
+test('une demande qui n\'est que le nom d\'un artiste donne ses œuvres les plus connues d\'abord', async () => {
+  const PERSONNE = { id: 'Q42', labels: { fr: { value: 'David Hockney' } }, claims: { P31: [objet('Q5')] } };
+  const OBSCURE = { ...HOCKNEY, id: 'Q44', labels: { fr: { value: 'Étude' } }, sitelinks: {} };
+  const { appel } = fauxReseau({ recherches: { hockney: ['Q3630743'] }, artistes: { hockney: ['Q42'] }, oeuvresDe: { Q42: ['Q44', 'Q673984'] }, autres: { Q42: PERSONNE, Q44: OBSCURE } });
+  const r = await chercherSurLeWeb('hockney', { appel });
+  assert.deepEqual(r.resultats.map((f) => f.id), ['wd-Q673984', 'wd-Q44', 'wd-Q3630743']);
+});
+
+test('les dimensions de l\'infobox Wikipédia, références et unités comprises', () => {
+  assert.deepEqual(dimensionsDepuisInfobox('{{Infobox Œuvre d\'art\n| hauteur = 189<ref name="mr">[https://x Fiche]</ref>\n| largeur = 98<ref name="mr"/>\n| profondeur = 140<ref name="mr"/>\n}}', 'fr'), { h: 189, l: 98, p: 140 });
+  assert.deepEqual(dimensionsDepuisInfobox(' | hauteur           = 183\n | largeur           = 25,5\n | profondeur        = 95', 'fr'), { h: 183, l: 25.5, p: 95 });
+  assert.deepEqual(dimensionsDepuisInfobox('| height_metric      = 307.3 \n| width_metric       = 363.2 \n| length_metric      = 114.3 ', 'en'), { h: 307.3, l: 363.2, p: 114.3 });
+  assert.deepEqual(dimensionsDepuisInfobox('| height_metric = \n| width_metric = ', 'en'), {});
+  assert.deepEqual(dimensionsDepuisInfobox('| hauteur = 9,27 m', 'fr'), { h: 927 });
+});
+
+test('compléter une fiche : seuls les champs vides sont pris à Wikipédia, et la fiche le dit', async () => {
+  const appel = async (adresse) => ({ ok: true, json: async () => ({ parse: { wikitext: { '*': new URL(adresse).host.startsWith('fr') ? '| hauteur = 60\n| profondeur = 35' : '| length_metric = 99' } } }) });
+  const ajout = await completerDimensions({ h: 63, l: 48, p: null, doutes: {}, pagesWiki: { fr: 'Fontaine (Duchamp)', en: 'Fountain' } }, { appel });
+  assert.equal(ajout.p, 35);
+  assert.equal('h' in ajout, false);
+  assert.match(ajout.doutes.dimensions, /Profondeur reprise de l'infobox Wikipédia/);
+  assert.deepEqual(await completerDimensions({ h: 1, l: 2, p: 3, pagesWiki: { fr: 'x' } }, { appel }), {});
 });
