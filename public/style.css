@@ -108,10 +108,12 @@ a { color: inherit; }
 }
 .puce[aria-pressed="true"] { background: var(--texte); border-color: var(--texte); color: var(--fond); }
 .info-mur { margin-bottom: var(--e3); font-size: .875rem; color: var(--texte2); }
-.grille { columns: 2; column-gap: var(--e2); }
+/* Mosaïque lue ligne par ligne, de gauche à droite (l'ordre du mur est chronologique) : une grille à rangs de
+   4 px ; chaque tuile couvre autant de rangs que sa hauteur (calculé par caler() dans app.js). */
+.grille { --ecart: var(--e2); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 4px; column-gap: var(--ecart); align-items: start; }
 .tuile {
-  position: relative; display: block; width: 100%; margin: 0 0 var(--e2); padding: 0;
-  background: var(--paillasse); border: 0; border-radius: var(--r1); break-inside: avoid; overflow: hidden;
+  position: relative; display: block; width: 100%; margin: 0; padding: 0;
+  background: var(--paillasse); border: 0; border-radius: var(--r1); overflow: hidden;
 }
 .tuile img { width: 100%; height: auto; }
 .tuile-tondo { padding: var(--e3); }
@@ -582,13 +584,12 @@ label > .doute-note { margin-top: 0; }
 
 /* ---------- Tablette et ordinateur ---------- */
 @media (min-width: 37.5em) {
-  .grille { columns: 3; column-gap: var(--e3); }
-  .tuile { margin-bottom: var(--e3); }
+  .grille { --ecart: var(--e3); grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .resultats, .modes { grid-template-columns: 1fr 1fr; }
   .page-revisions .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 60em) {
-  .grille { columns: 4; }
+  .grille { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 /* ---------- Choisir l'image d'une fiche ---------- */
 .changer-image { margin-top: var(--e2); }
@@ -633,8 +634,7 @@ label > .doute-note { margin-top: 0; }
   .mur-tete { position: sticky; top: 0; z-index: 4; padding: var(--e3) 0; margin-top: calc(-1 * var(--e3)); background: var(--fond); }
   .mur-actions { max-width: 40rem; }
   .mur .puces, .icone-filtre { display: none; }
-  .grille { columns: 4; column-gap: var(--e4); }
-  .tuile { margin-bottom: var(--e4); }
+  .grille { --ecart: var(--e4); grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .page { max-width: calc(40rem + var(--cote)); padding-left: calc(var(--cote) + var(--e6)); padding-right: var(--e6); padding-bottom: var(--e6); }
   .page .page-titre { margin-top: var(--e2); }
 
@@ -653,8 +653,8 @@ label > .doute-note { margin-top: 0; }
   .legende-depot { display: block; }
   body.depot::after { content: "Dépose l'image : je cherche quelle œuvre c'est"; position: fixed; inset: var(--e4); z-index: 50; display: grid; place-items: center; border: 3px dashed var(--texte); border-radius: var(--r2); background: color-mix(in srgb, var(--fond) 85%, transparent); font: 800 1.5rem var(--titre); pointer-events: none; }
 }
-@media (min-width: 90em) { .grille { columns: 5; } }
-@media (min-width: 120em) { .grille { columns: 6; } }
+@media (min-width: 90em) { .grille { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 120em) { .grille { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
 @media (hover: hover) and (pointer: fine) {
   .note kbd, .choix kbd { display: block; font: 400 .6875rem var(--courant); color: var(--texte2); }

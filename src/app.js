@@ -27,7 +27,7 @@ function enregistrer(d) { const fait = ecrire(d); prevoirSynchro(); return fait;
 let plan = creerPlanificateur(donnees.reglages);
 let filtre = 'tout'; // catégorie choisie en haut du mur
 let rechercheMur = ''; // barre de recherche du mur
-const filtres = { ordre: '', supports: new Set() }; // feuille « Filtrer » : ordre par date ('ancien' | 'recent') et supports
+const filtres = { ordre: 'ancien', supports: new Set() }; // feuille « Filtrer » : ordre par date ('ancien' par défaut | 'recent') et supports
 let vue = { nom: 'mur' };
 let derniereNote = null; // pour « Annuler »
 let minuterieToast = null;
@@ -36,9 +36,11 @@ let minuterieAnnuler = null;
 const cacheTags = new Map();
 
 // ---------- Données ----------
-// Ordre du mur : par date d'ajout, la plus récente d'abord ; les œuvres de départ ensuite, dans leur ordre.
+// Ordre du mur (Rayan, 21 déc.) : par date de création de l'œuvre, de la plus ancienne à la plus récente.
+// Les œuvres sans date lisible viennent à la fin ; à date égale, par artiste puis par titre.
 function ordreDeBase() {
-  return [...donnees.ajoutees].reverse().concat(cartesDeDepart());
+  return [...cartesDeDepart(), ...donnees.ajoutees].sort((a, b) => annee(a) - annee(b)
+    || (a.artiste || '').localeCompare(b.artiste || '', 'fr') || (a.titre || '').localeCompare(b.titre || '', 'fr'));
 }
 // Une œuvre de départ corrigée par la personne : la fiche d'origine, recouverte par ses corrections.
 function cartesDeDepart() {
@@ -96,7 +98,20 @@ function revisables() { return avecImage().map((c) => ({ id: c.id, etat: etatDe(
 function fileDuJour() { return plan.fileDuJour(revisables(), new Date(), donnees.jour); }
 function estDuJour(id, file = fileDuJour()) { return file.cartes.some((f) => f.id === id); }
 function minutesPour(n) { return Math.max(1, Math.round((n * SECONDES_PAR_CARTE) / 60)); }
-function annee(c) { return Number(/\d{4}/.exec(c.date)?.[0]) || 9999; }
+// Année de création lue dans la date de la fiche : « 1433 », « vers 1665-1669 », « années 1840 », « 1er août 1956 »
+// (l'année est le nombre de 3 ou 4 chiffres), ou « XVIIe siècle » (début du siècle). Sans date : 9999, à la fin.
+const ROMAINS = { I: 1, V: 5, X: 10, L: 50 };
+function annee(c) {
+  const date = String(c.date ?? '');
+  const an = /(?<![\d,.])(\d{3,4})(?![\d,.]|\s*(?:x|×|cm))/.exec(date)?.[1];
+  if (an) return Number(an);
+  const siecle = /\b([IVXL]+)e\s+si[eè]cle/i.exec(date)?.[1]?.toUpperCase();
+  if (siecle) {
+    const n = [...siecle].reduce((t, l, i, t2) => t + (ROMAINS[l] < (ROMAINS[t2[i + 1]] || 0) ? -ROMAINS[l] : ROMAINS[l]), 0);
+    return (n - 1) * 100;
+  }
+  return 9999;
+}
 // Une œuvre est dans une rubrique si c'est sa catégorie, ou si l'un de ses tags la nomme, même en partie
 // (« art contemporain » → Contemporain, « autoportraits » → Autoportrait, « monde de l'art » → Mondes de l'art).
 const MOTIFS_RUBRIQUES = Object.fromEntries(Object.entries(NOMS_COURTS).map(([id, nom]) => {
@@ -181,6 +196,7 @@ function afficher() {
   const rendu = { mur: vueMur, carte: vueCarte, fin: vueFin, revisions: vueRevisions, quiz: vueQuiz, ajouter: vueAjouter, confirmer: vueConfirmer, validation: vueValidation, reconnaissance: vueReconnaissance }[vue.nom];
   racine.innerHTML = rendu();
   racine.dataset.vue = vue.nom;
+  if (vue.nom === 'mur') caler();
   apostrophes(racine);
   const cible = racine.querySelector('[data-focus]');
   if (cible) cible.focus({ preventScroll: true });
@@ -214,15 +230,14 @@ function selection() {
     liste = exactes.length ? exactes : (() => { const proches = new Set(chercher(rechercheMur, liste).resultats.map((c) => c.id)); return liste.filter((c) => proches.has(c.id)); })();
   }
   if (filtres.supports.size) liste = liste.filter((c) => filtres.supports.has(supportDe(c) || 'Autre'));
-  // Tri par date : les œuvres sans date restent à la fin dans les deux sens.
-  if (filtres.ordre) {
-    const sens = filtres.ordre === 'ancien' ? 1 : -1;
-    liste = [...liste].sort((a, b) => { const x = annee(a), y = annee(b); return (x === 9999) - (y === 9999) || sens * (x - y); });
+  // Le mur est déjà du plus ancien au plus récent ; « Du plus récent » l'inverse, les œuvres sans date restant à la fin.
+  if (filtres.ordre === 'recent') {
+    liste = [...liste].sort((a, b) => { const x = annee(a), y = annee(b); return (x === 9999) - (y === 9999) || y - x; });
   }
   return liste;
 }
-const nombreDeFiltres = () => (filtres.ordre ? 1 : 0) + filtres.supports.size;
-const effacerFiltres = () => { filtres.ordre = ''; filtres.supports.clear(); };
+const nombreDeFiltres = () => (filtres.ordre === 'recent' ? 1 : 0) + filtres.supports.size;
+const effacerFiltres = () => { filtres.ordre = 'ancien'; filtres.supports.clear(); };
 function corpsDuMur() {
   const file = fileDuJour();
   const n = file.cartes.length;
@@ -265,10 +280,33 @@ function corpsDuMur() {
   return `${info}${cartes.length ? `<div class="grille">${tuiles}</div>` : ''}${sansImage}`;
 }
 // Pendant la frappe, seul le corps du mur est redessiné : le champ garde le curseur.
+// Mosaïque : chaque tuile couvre autant de rangs de 4 px que sa hauteur, plus l'écart. L'ordre du mur se lit
+// ainsi ligne par ligne, de gauche à droite. Recalculé quand la largeur change (rotation, fenêtre, texte agrandi).
+const RANG = 4;
+let observateurGrille = null;
+function caler() {
+  const grille = racine.querySelector('.grille');
+  if (!grille) return;
+  const ecart = parseFloat(getComputedStyle(grille).columnGap) || 0;
+  for (const t of grille.children) { t.style.gridRowEnd = ''; }
+  const hauteurs = [...grille.children].map((t) => t.getBoundingClientRect().height);
+  [...grille.children].forEach((t, i) => { t.style.gridRowEnd = `span ${Math.ceil((hauteurs[i] + ecart) / RANG)}`; });
+  // Une image sans proportions connues ne prend sa hauteur qu'une fois chargée.
+  for (const img of grille.querySelectorAll('img')) {
+    if (!img.complete && !img.style.aspectRatio) img.addEventListener('load', () => { clearTimeout(caler.minuterie); caler.minuterie = setTimeout(caler, 50); }, { once: true });
+  }
+  if (typeof ResizeObserver === 'function') {
+    observateurGrille?.disconnect();
+    let largeur = grille.clientWidth;
+    observateurGrille = new ResizeObserver(() => { if (grille.clientWidth !== largeur) { largeur = grille.clientWidth; caler(); } });
+    observateurGrille.observe(grille);
+  }
+}
 function majMur() {
   const corps = document.getElementById('mur-corps');
   if (!corps) return;
   corps.innerHTML = corpsDuMur();
+  caler();
   apostrophes(corps);
   const bouton = racine.querySelector('[data-action="filtrer"]');
   if (bouton) bouton.outerHTML = boutonFiltre();
@@ -1548,7 +1586,7 @@ document.addEventListener('click', (ev) => {
   if (el.dataset.filtre) { filtre = el.dataset.filtre; return afficher(); }
   if (el.dataset.choisirImage) return choisirProposition(Number(el.dataset.choisirImage));
   if (el.dataset.ordre) {
-    filtres.ordre = filtres.ordre === el.dataset.ordre ? '' : el.dataset.ordre;
+    filtres.ordre = el.dataset.ordre;
     return majFiltres(`[data-ordre="${el.dataset.ordre}"]`);
   }
   if (el.dataset.filtrer) {
