@@ -191,12 +191,40 @@ function navigation(actif) {
     ${lien('revisions', 'Révisions')}</nav>`;
 }
 
+// ---------- Où on en était ----------
+// Un rechargement (bouton du navigateur, « Recharger l'app », mise à jour, app rouverte) rend la même page :
+// la rubrique, la recherche, les filtres et la position dans le mur, ou l'œuvre feuilletée. Gardé sur l'appareil,
+// pas dans la base commune : chacun garde sa place.
+const CLE_PLACE = 'mayart-place';
+function garderPlace() {
+  try {
+    localStorage.setItem(CLE_PLACE, JSON.stringify({
+      filtre, rechercheMur, ordre: filtres.ordre, supports: [...filtres.supports],
+      page: ['mur', 'revisions', 'ajouter'].includes(vue.nom) ? vue.nom : vue.nom === 'carte' && vue.mode === 'feuilleter' ? 'carte' : 'mur',
+      carte: vue.nom === 'carte' && vue.mode === 'feuilleter' ? vue.id : null,
+      defilement: vue.nom === 'mur' ? Math.round(window.scrollY) : (lirePlace().defilement || 0),
+    }));
+  } catch { /* stockage plein ou refusé : on repartira du mur */ }
+}
+function lirePlace() { try { return JSON.parse(localStorage.getItem(CLE_PLACE)) || {}; } catch { return {}; } }
+function reprendrePlace() {
+  const p = lirePlace();
+  if (p.filtre === 'tout' || NOMS_COURTS[p.filtre]) filtre = p.filtre;
+  if (typeof p.rechercheMur === 'string') rechercheMur = p.rechercheMur;
+  if (p.ordre === 'ancien' || p.ordre === 'recent') filtres.ordre = p.ordre;
+  if (Array.isArray(p.supports)) p.supports.forEach((x) => filtres.supports.add(String(x)));
+  return p;
+}
+let minuterieDefilement = null;
+window.addEventListener('scroll', () => { if (vue.nom !== 'mur') return; clearTimeout(minuterieDefilement); minuterieDefilement = setTimeout(garderPlace, 250); }, { passive: true });
+
 function afficher() {
   document.querySelector('.feuille')?.remove();
   const rendu = { mur: vueMur, carte: vueCarte, fin: vueFin, revisions: vueRevisions, quiz: vueQuiz, ajouter: vueAjouter, confirmer: vueConfirmer, validation: vueValidation, reconnaissance: vueReconnaissance }[vue.nom];
   racine.innerHTML = rendu();
   racine.dataset.vue = vue.nom;
   if (vue.nom === 'mur') caler();
+  garderPlace();
   apostrophes(racine);
   const cible = racine.querySelector('[data-focus]');
   if (cible) cible.focus({ preventScroll: true });
@@ -307,6 +335,7 @@ function majMur() {
   if (!corps) return;
   corps.innerHTML = corpsDuMur();
   caler();
+  garderPlace();
   apostrophes(corps);
   const bouton = racine.querySelector('[data-action="filtrer"]');
   if (bouton) bouton.outerHTML = boutonFiltre();
@@ -1896,7 +1925,15 @@ window.addEventListener('popstate', (ev) => {
 });
 window.addEventListener('hashchange', () => { if (!/^#(mur|revisions|ajouter)?$/.test(location.hash)) return; selonAdresse(); poserGarde(); });
 const imagesLues = chargerImages().catch(() => {});
-Promise.race([imagesLues, pause(300)]).then(() => { selonAdresse(); poserGarde(); });
+Promise.race([imagesLues, pause(300)]).then(() => {
+  const place = reprendrePlace();
+  // Une adresse explicite (#revisions, #ajouter) l'emporte ; sinon on rouvre la page où l'on était.
+  if ((!location.hash || location.hash === '#mur') && place.page === 'carte' && place.carte && carte(place.carte)) aller({ nom: 'carte', mode: 'feuilleter', id: place.carte, face: grandEcran() ? 'verso' : 'recto' });
+  else if (!location.hash && ['revisions', 'ajouter'].includes(place.page)) aller({ nom: place.page });
+  else selonAdresse();
+  if (vue.nom === 'mur' && place.defilement) requestAnimationFrame(() => window.scrollTo(0, place.defilement));
+  poserGarde();
+});
 // Au démarrage, une première mise en commun dès que les images de l'appareil sont lues.
 imagesLues.then(() => prevoirSynchro(200));
 
